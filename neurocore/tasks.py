@@ -37,12 +37,13 @@ class TaskInterruption:
 
 
 class TaskService:
-    """Stores durable intentions separately from temporary working memory.
+    """Stores explicitly declared user tasks separately from working memory.
 
-    A task is never inferred from a prompt or a working-memory context. It is
-    created explicitly with provenance and has a controlled lifecycle.
-    Interruptions are durable records; resuming a task closes its latest open
-    interruption rather than deleting the interruption history.
+    This is a persistent task ledger, not an autonomous goal planner or an
+    attention mechanism. Tasks are never inferred from prompts or contexts;
+    callers create them explicitly with provenance. Interruptions are durable
+    records; resuming a task closes its latest open interruption rather than
+    deleting its history.
     """
 
     COMPONENT_ID = "tasks.task_service"
