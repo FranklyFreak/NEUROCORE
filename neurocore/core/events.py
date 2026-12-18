@@ -1,7 +1,7 @@
 """Synchronous event bus. Events represent actions that actually occurred."""
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field\nimport logging
 from datetime import datetime, timezone
 from threading import RLock
 from typing import Any, Callable
@@ -55,8 +55,29 @@ class EventBus:
             if handler in self._handlers:
                 self._handlers.remove(handler)
 
-    def publish(self, event: SystemEvent) -> None:
+    def publish(self, event: SystemEvent) -> tuple[EventHandlerFailure, ...]:
+        """Dispatch to every subscriber and report failures without aborting delivery.
+
+        This isolates subscribers; it does not provide durable delivery or
+        exactly-once semantics. Callers that need retry guarantees must use a
+        transactional delivery mechanism.
+        """
         with self._lock:
             handlers = tuple(self._handlers)
+        failures: list[EventHandlerFailure] = []
         for handler in handlers:
-            handler(event)
+            try:
+                handler(event)
+            except Exception as exc:
+                name = getattr(handler, "__qualname__", repr(handler))
+                failure = EventHandlerFailure(
+                    event_id=event.event_id,
+                    handler_name=name,
+                    exception_type=type(exc).__name__,
+                    message=str(exc),
+                )
+                failures.append(failure)
+                logging.getLogger(__name__).exception(
+                    "Event handler %s failed for event %s", name, event.event_id
+                )
+        return tuple(failures)
