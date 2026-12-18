@@ -162,8 +162,17 @@ class WorkingMemoryService:
         route = self.store.create_working_route(
             event.data["route_id"], item_id, destination.component_id, rationale, event.event_id,
         )
-        self.event_bus.publish(event)
-        return route
+        failures = self.event_bus.publish(event)
+        if failures:
+            self.store.update_working_route_status(route["route_id"], "failed")
+            details = "; ".join(
+                f"{failure.handler_name}: {failure.exception_type}: {failure.message}"
+                for failure in failures
+            )
+            raise RuntimeError(
+                f"Запрос маршрутизации сохранён, но публикация завершилась с ошибкой: {details}"
+            )
+        return self.store.update_working_route_status(route["route_id"], "emitted")
 
     @staticmethod
     def _validate_priority(priority: float) -> None:
