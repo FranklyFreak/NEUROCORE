@@ -58,5 +58,38 @@ class SemanticMemoryIndexTests(unittest.TestCase):
         self.assertEqual(self.runtime.memory.list(), [])
 
 
+    def test_search_does_not_index_as_a_hidden_side_effect(self):
+        class Provider:
+            model_name = "test:no-hidden-index"
+            is_loaded = False
+            def embed_documents(self, texts):
+                raise AssertionError("search must not index documents")
+            def embed_query(self, text):
+                return [1.0, 0.0]
+
+        memory = self.runtime.memory.create("semantic", "Тестовый смысловой текст", "test:user")
+        self.runtime.store.save_embedding(
+            memory.memory_id, Provider.model_name,
+            SemanticMemoryService._content_hash(memory), [1.0, 0.0],
+        )
+        service = SemanticMemoryService(self.runtime.store, self.runtime.event_bus, provider=Provider())
+        result = service.search("смысловой")
+        self.assertEqual([item.memory.memory_id for item in result], [memory.memory_id])
+
+    def test_search_can_explicitly_request_index_update(self):
+        class Provider:
+            model_name = "test:explicit-index"
+            is_loaded = False
+            def embed_documents(self, texts):
+                return [[1.0, 0.0] for _ in texts]
+            def embed_query(self, text):
+                return [1.0, 0.0]
+
+        memory = self.runtime.memory.create("semantic", "Новая запись для индекса", "test:user")
+        service = SemanticMemoryService(self.runtime.store, self.runtime.event_bus, provider=Provider())
+        result = service.search("новая", update_index=True)
+        self.assertEqual([item.memory.memory_id for item in result], [memory.memory_id])
+
+
 if __name__ == "__main__":
     unittest.main()
