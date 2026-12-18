@@ -128,6 +128,9 @@ class TaskService:
 
     def attach_context(self, task_id: str, context_id: str) -> dict[str, Any]:
         self.get_task(task_id)
+        current_context = self.store.get_working_context(context_id)
+        if current_context.get("task_id") not in {None, task_id}:
+            raise ValueError("Рабочий контекст уже связан с другой задачей")
         context = self.store.assign_context_task(context_id, task_id)
         self._emit("task.context_attached", self.get_task(task_id), "Рабочий контекст связан с задачей", {
             "context_id": context_id,
