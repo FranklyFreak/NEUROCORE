@@ -93,6 +93,7 @@ class TaskService:
             raise ValueError("Прервать можно только активную задачу")
         row = self.store.create_task_interruption(str(uuid4()), task_id, reason, source)
         interruption = TaskInterruption(**row)
+        task = self.get_task(task_id)
         self._emit("task.interrupted", task, "Задача приостановлена", {
             "interruption_id": interruption.interruption_id,
             "reason": interruption.reason,
@@ -134,9 +135,13 @@ class TaskService:
         return context
 
     def detach_context(self, context_id: str) -> dict[str, Any]:
+        previous = self.store.get_working_context(context_id)
         context = self.store.assign_context_task(context_id, None)
-        if context["task_id"] is not None:
-            raise RuntimeError("Не удалось отвязать рабочий контекст от задачи")
+        if previous.get("task_id"):
+            task = self.get_task(previous["task_id"])
+            self._emit("task.context_detached", task, "Рабочий контекст отвязан от задачи", {
+                "context_id": context_id,
+            })
         return context
 
     def interruptions(self, task_id: str) -> list[TaskInterruption]:
