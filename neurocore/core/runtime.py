@@ -90,7 +90,7 @@ class NeuroCore:
         ),
     )
 
-    def __init__(self, data_dir: Path) -> None:
+    def __init__(self, data_dir: Path, embedding_model: str | None = None) -> None:
         self.data_dir = Path(data_dir)
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.event_bus = EventBus()
@@ -101,7 +101,9 @@ class NeuroCore:
         self.memory_graph = MemoryGraphService(self.memory)
         self.knowledge = KnowledgeService(self.store, self.event_bus)
         self.knowledge_graph = ConceptGraphService(self.knowledge)
-        self.semantic_memory = SemanticMemoryService(self.store, self.event_bus)
+        self.semantic_memory = SemanticMemoryService(
+            self.store, self.event_bus, model_name=embedding_model
+        )
         self.consolidation = ConsolidationService(self.store, self.event_bus)
         self.working_memory = WorkingMemoryService(self.store, self.event_bus, self.memory, self.registry)
         self.event_bus.subscribe(self.store.save_event)
