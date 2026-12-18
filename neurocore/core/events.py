@@ -1,7 +1,8 @@
 """Synchronous event bus. Events represent actions that actually occurred."""
 from __future__ import annotations
 
-from dataclasses import dataclass, field\nimport logging
+from dataclasses import dataclass, field
+import logging
 from datetime import datetime, timezone
 from threading import RLock
 from typing import Any, Callable
