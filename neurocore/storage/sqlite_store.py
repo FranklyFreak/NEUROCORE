@@ -79,7 +79,8 @@ class SQLiteStore:
             # executescript commits any prior transaction, so BEGIN is part of
             # the script and deliberately remains open for the compatibility
             # ALTERs and metadata update below.
-            self._connection.executescript("""BEGIN IMMEDIATE;\n
+            self._connection.executescript("""BEGIN IMMEDIATE;
+
                 CREATE TABLE IF NOT EXISTS metadata (
                     key TEXT PRIMARY KEY,
                     value TEXT NOT NULL
@@ -266,8 +267,9 @@ class SQLiteStore:
                     status TEXT NOT NULL CHECK(status IN ('emitted')),
                     created_at TEXT NOT NULL
                 );
-                CREATE INDEX IF NOT EXISTS idx_working_routes_item ON working_routes(item_id, created_at DESC);
-                \n""")
+                 CREATE INDEX IF NOT EXISTS idx_working_routes_item ON working_routes(item_id, created_at DESC);
+                \n
+"")
             try:
                 memory_columns = {
                     row[1] for row in self._connection.execute("PRAGMA table_info(memories)")
