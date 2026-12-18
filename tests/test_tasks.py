@@ -59,6 +59,18 @@ class TaskServiceTests(unittest.TestCase):
         self.assertIsNone(detached["task_id"])
         self.assertIsNone(self.runtime.working_memory.get_context(context.context_id).task_id)
 
+    def test_context_cannot_be_silently_reassigned_to_another_task(self):
+        first = self.runtime.tasks.create_task("Первая задача", "test:user")
+        second = self.runtime.tasks.create_task("Вторая задача", "test:user")
+        context = self.runtime.working_memory.create_context("Закреплённый контекст", "test:user")
+        self.runtime.tasks.attach_context(first.task_id, context.context_id)
+        with self.assertRaisesRegex(ValueError, "уже связан"):
+            self.runtime.tasks.attach_context(second.task_id, context.context_id)
+        self.assertEqual(
+            self.runtime.working_memory.get_context(context.context_id).task_id,
+            first.task_id,
+        )
+
     def test_cancel_dismisses_open_interruption_without_erasing_it(self):
         task = self.runtime.tasks.create_task("Отменяемая задача", "test:user")
         self.runtime.tasks.activate(task.task_id)
