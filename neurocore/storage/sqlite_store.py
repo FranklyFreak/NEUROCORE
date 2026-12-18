@@ -65,6 +65,11 @@ class SQLiteStore:
                 try:
                     self._connection.backup(backup)
                     backup.commit()
+                    integrity = backup.execute("PRAGMA integrity_check").fetchone()[0]
+                    if integrity != "ok":
+                        raise RuntimeError(
+                            f"Резервная копия SQLite не прошла integrity_check: {integrity}"
+                        )
                 except Exception:
                     backup.close()
                     try:
