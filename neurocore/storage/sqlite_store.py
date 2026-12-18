@@ -12,7 +12,7 @@ from neurocore.core.events import SystemEvent
 
 
 class SQLiteStore:
-    SCHEMA_VERSION = 8
+    SCHEMA_VERSION = 9
 
     def __init__(self, database_path: Path) -> None:
         self.database_path = Path(database_path)
@@ -296,7 +296,7 @@ class SQLiteStore:
             self._apply_migrations()
 
     def _apply_migrations(self) -> None:
-        migrations = {8: self._migrate_7_to_8}
+        migrations = {8: self._migrate_7_to_8, 9: self._migrate_8_to_9}
         row = self._connection.execute(
             "SELECT value FROM metadata WHERE key='schema_version'"
         ).fetchone()
@@ -853,6 +853,217 @@ class SQLiteStore:
                 "SELECT * FROM knowledge_candidates WHERE candidate_id=?", (candidate_id,)
             ).fetchone()
             return dict(row)
+
+    def _migrate_8_to_9(self) -> None:
+        from datetime import datetime, timezone
+
+        self._connection.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS tasks (
+                task_id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL CHECK(status IN ('pending','active','paused','completed','cancelled')),
+                priority REAL NOT NULL CHECK(priority >= 0.0 AND priority <= 1.0),
+                source TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                started_at TEXT,
+                finished_at TEXT,
+                metadata_json TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_tasks_status_priority
+                ON tasks(status, priority DESC, updated_at DESC);
+            CREATE TABLE IF NOT EXISTS task_interruptions (
+                interruption_id TEXT PRIMARY KEY,
+                task_id TEXT NOT NULL REFERENCES tasks(task_id),
+                reason TEXT NOT NULL,
+                source TEXT NOT NULL,
+                status TEXT NOT NULL CHECK(status IN ('open','resumed','dismissed')),
+                occurred_at TEXT NOT NULL,
+                resolved_at TEXT
+            );
+            CREATE INDEX IF NOT EXISTS idx_task_interruptions_task
+                ON task_interruptions(task_id, occurred_at DESC);
+            """
+        )
+        context_columns = {
+            row[1] for row in self._connection.execute("PRAGMA table_info(working_contexts)")
+        }
+        if "task_id" not in context_columns:
+            self._connection.execute(
+                "ALTER TABLE working_contexts ADD COLUMN task_id TEXT REFERENCES tasks(task_id)"
+            )
+        self._connection.execute(
+            "CREATE INDEX IF NOT EXISTS idx_working_contexts_task ON working_contexts(task_id)"
+        )
+        self._connection.execute(
+            "INSERT OR IGNORE INTO schema_migrations(version, applied_at, description) "
+            "VALUES(9, ?, ?)",
+            (datetime.now(timezone.utc).isoformat(), "Add persistent tasks and interruption history"),
+        )
+
+    @staticmethod
+    def _task_from_row(row: sqlite3.Row) -> dict[str, Any]:
+        item = dict(row)
+        item["metadata"] = json.loads(item.pop("metadata_json"))
+        return item
+
+    def create_task(self, task_id: str, title: str, description: str, source: str,
+                    priority: float, metadata: dict[str, Any]) -> dict[str, Any]:
+        from datetime import datetime, timezone
+        now = datetime.now(timezone.utc).isoformat()
+        with self._lock, self._connection:
+            self._connection.execute(
+                """INSERT INTO tasks(
+                    task_id,title,description,status,priority,source,created_at,updated_at,metadata_json
+                ) VALUES(?,?,?,'pending',?,?,?,?,?)""",
+                (task_id, title, description, float(priority), source, now, now,
+                 json.dumps(metadata, ensure_ascii=False, sort_keys=True)),
+            )
+            row = self._connection.execute(
+                "SELECT * FROM tasks WHERE task_id=?", (task_id,)
+            ).fetchone()
+        return self._task_from_row(row)
+
+    def get_task(self, task_id: str) -> dict[str, Any]:
+        with self._lock:
+            row = self._connection.execute(
+                "SELECT * FROM tasks WHERE task_id=?", (task_id,)
+            ).fetchone()
+        if row is None:
+            raise KeyError(task_id)
+        return self._task_from_row(row)
+
+    def list_tasks(self, status: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
+        if limit < 1:
+            raise ValueError("limit must be positive")
+        query = "SELECT * FROM tasks"
+        params: tuple[Any, ...] = ()
+        if status:
+            query += " WHERE status=?"
+            params = (status,)
+        query += (
+            " ORDER BY CASE status WHEN 'active' THEN 0 WHEN 'paused' THEN 1 "
+            "WHEN 'pending' THEN 2 ELSE 3 END, priority DESC, updated_at DESC LIMIT ?"
+        )
+        params += (limit,)
+        with self._lock:
+            rows = self._connection.execute(query, params).fetchall()
+        return [self._task_from_row(row) for row in rows]
+
+    def update_task_status(self, task_id: str, status: str) -> dict[str, Any]:
+        from datetime import datetime, timezone
+        now = datetime.now(timezone.utc).isoformat()
+        with self._lock, self._connection:
+            cursor = self._connection.execute(
+                """UPDATE tasks SET status=?, updated_at=?,
+                   started_at=CASE WHEN ?='active' THEN COALESCE(started_at, ?) ELSE started_at END,
+                   finished_at=CASE WHEN ? IN ('completed','cancelled') THEN ? ELSE finished_at END
+                   WHERE task_id=?""",
+                (status, now, status, now, status, now, task_id),
+            )
+            if cursor.rowcount != 1:
+                raise KeyError(task_id)
+            row = self._connection.execute(
+                "SELECT * FROM tasks WHERE task_id=?", (task_id,)
+            ).fetchone()
+        return self._task_from_row(row)
+
+    def create_task_interruption(self, interruption_id: str, task_id: str,
+                                 reason: str, source: str) -> dict[str, Any]:
+        from datetime import datetime, timezone
+        now = datetime.now(timezone.utc).isoformat()
+        with self._lock, self._connection:
+            task = self._connection.execute(
+                "SELECT status FROM tasks WHERE task_id=?", (task_id,)
+            ).fetchone()
+            if task is None:
+                raise KeyError(task_id)
+            if task["status"] != "active":
+                raise ValueError("Прервать можно только активную задачу")
+            open_item = self._connection.execute(
+                "SELECT 1 FROM task_interruptions WHERE task_id=? AND status='open' LIMIT 1",
+                (task_id,),
+            ).fetchone()
+            if open_item:
+                raise ValueError("У задачи уже есть незакрытое прерывание")
+            self._connection.execute(
+                """INSERT INTO task_interruptions(
+                    interruption_id,task_id,reason,source,status,occurred_at
+                ) VALUES(?,?,?,?, 'open', ?)""",
+                (interruption_id, task_id, reason, source, now),
+            )
+            self._connection.execute(
+                "UPDATE tasks SET status='paused',updated_at=? WHERE task_id=?",
+                (now, task_id),
+            )
+            row = self._connection.execute(
+                "SELECT * FROM task_interruptions WHERE interruption_id=?",
+                (interruption_id,),
+            ).fetchone()
+        return dict(row)
+
+    def resume_task(self, task_id: str) -> tuple[dict[str, Any], dict[str, Any]]:
+        from datetime import datetime, timezone
+        now = datetime.now(timezone.utc).isoformat()
+        with self._lock, self._connection:
+            task = self._connection.execute(
+                "SELECT status FROM tasks WHERE task_id=?", (task_id,)
+            ).fetchone()
+            if task is None:
+                raise KeyError(task_id)
+            if task["status"] != "paused":
+                raise ValueError("Возобновить можно только приостановленную задачу")
+            interruption = self._connection.execute(
+                "SELECT * FROM task_interruptions WHERE task_id=? AND status='open' "
+                "ORDER BY occurred_at DESC LIMIT 1", (task_id,),
+            ).fetchone()
+            if interruption is None:
+                raise ValueError("У задачи нет открытого прерывания")
+            self._connection.execute(
+                "UPDATE task_interruptions SET status='resumed',resolved_at=? WHERE interruption_id=?",
+                (now, interruption["interruption_id"]),
+            )
+            self._connection.execute(
+                "UPDATE tasks SET status='active',updated_at=? WHERE task_id=?",
+                (now, task_id),
+            )
+            task_row = self._connection.execute(
+                "SELECT * FROM tasks WHERE task_id=?", (task_id,)
+            ).fetchone()
+            interruption_row = self._connection.execute(
+                "SELECT * FROM task_interruptions WHERE interruption_id=?",
+                (interruption["interruption_id"],),
+            ).fetchone()
+        return self._task_from_row(task_row), dict(interruption_row)
+
+    def task_interruptions(self, task_id: str) -> list[dict[str, Any]]:
+        self.get_task(task_id)
+        with self._lock:
+            rows = self._connection.execute(
+                "SELECT * FROM task_interruptions WHERE task_id=? ORDER BY occurred_at, interruption_id",
+                (task_id,),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def assign_context_task(self, context_id: str, task_id: str | None) -> dict[str, Any]:
+        from datetime import datetime, timezone
+        with self._lock, self._connection:
+            if task_id is not None and self._connection.execute(
+                "SELECT 1 FROM tasks WHERE task_id=?", (task_id,)
+            ).fetchone() is None:
+                raise KeyError(task_id)
+            cursor = self._connection.execute(
+                "UPDATE working_contexts SET task_id=?,updated_at=? WHERE context_id=?",
+                (task_id, datetime.now(timezone.utc).isoformat(), context_id),
+            )
+            if cursor.rowcount != 1:
+                raise KeyError(context_id)
+            row = self._connection.execute(
+                "SELECT * FROM working_contexts WHERE context_id=?", (context_id,)
+            ).fetchone()
+        return dict(row)
 
     @staticmethod
     def _working_item_from_row(row: sqlite3.Row) -> dict[str, Any]:
