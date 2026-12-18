@@ -86,7 +86,7 @@ class NeuroCore:
         ),
         ComponentDescriptor(
             component_id="tasks.task_service", name="Task Service", area="Task Management",
-            component_type="service", description="Persists explicit tasks, lifecycle transitions and interruption history.",
+            component_type="service", description="Persists explicitly declared user tasks and interruption history; does not perform autonomous goal planning or attention.",
             dependencies=("storage.sqlite_store", "core.event_bus"),
         ),
         ComponentDescriptor(
