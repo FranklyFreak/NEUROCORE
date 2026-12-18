@@ -268,8 +268,7 @@ class SQLiteStore:
                     created_at TEXT NOT NULL
                 );
                  CREATE INDEX IF NOT EXISTS idx_working_routes_item ON working_routes(item_id, created_at DESC);
-                \n
-"")
+            """)
             try:
                 memory_columns = {
                     row[1] for row in self._connection.execute("PRAGMA table_info(memories)")
