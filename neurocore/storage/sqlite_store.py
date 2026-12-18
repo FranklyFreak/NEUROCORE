@@ -12,7 +12,7 @@ from neurocore.core.events import SystemEvent
 
 
 class SQLiteStore:
-    SCHEMA_VERSION = 7
+    SCHEMA_VERSION = 8
 
     def __init__(self, database_path: Path) -> None:
         self.database_path = Path(database_path)
@@ -23,10 +23,63 @@ class SQLiteStore:
         self._initialize()
 
     def _initialize(self) -> None:
-        with self._lock, self._connection:
+        """Create the legacy baseline, then apply explicit forward migrations.
+
+        Versions 1-7 predate the migration ledger. They are adopted through a
+        compatibility bootstrap after a SQLite online backup. From version 7
+        onward every schema change is a sequential, transactional migration.
+        """
+        from datetime import datetime, timezone
+
+        with self._lock:
+            tables = {
+                row[0] for row in self._connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                ).fetchall()
+            }
+            existing_database = bool(tables - {"sqlite_sequence"})
+            current_version = 0
+            if "metadata" in tables:
+                row = self._connection.execute(
+                    "SELECT value FROM metadata WHERE key='schema_version'"
+                ).fetchone()
+                if row is not None:
+                    try:
+                        current_version = int(row["value"])
+                    except (TypeError, ValueError) as exc:
+                        raise RuntimeError("Некорректная версия схемы NEUROCORE в metadata") from exc
+
+            if current_version > self.SCHEMA_VERSION:
+                raise RuntimeError(
+                    f"База NEUROCORE создана более новой версией приложения "
+                    f"(schema {current_version}; поддерживается до {self.SCHEMA_VERSION}). "
+                    "Обновление отменено; откат схемы запрещён."
+                )
+
+            if existing_database and current_version < self.SCHEMA_VERSION:
+                stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+                backup_path = self.database_path.with_name(
+                    f"{self.database_path.name}.pre-migration-{stamp}.bak"
+                )
+                backup = sqlite3.connect(backup_path)
+                try:
+                    self._connection.backup(backup)
+                    backup.commit()
+                except Exception:
+                    backup.close()
+                    try:
+                        backup_path.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                    raise
+                else:
+                    backup.close()
+
             self._connection.execute("PRAGMA foreign_keys = ON")
-            self._connection.executescript(
-                """
+            # executescript commits any prior transaction, so BEGIN is part of
+            # the script and deliberately remains open for the compatibility
+            # ALTERs and metadata update below.
+            self._connection.executescript("BEGIN IMMEDIATE;\n
                 CREATE TABLE IF NOT EXISTS metadata (
                     key TEXT PRIMARY KEY,
                     value TEXT NOT NULL
@@ -214,19 +267,71 @@ class SQLiteStore:
                     created_at TEXT NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS idx_working_routes_item ON working_routes(item_id, created_at DESC);
-                """
-            )
-            memory_columns = {row[1] for row in self._connection.execute("PRAGMA table_info(memories)")}
-            if "deleted_at" not in memory_columns:
-                self._connection.execute("ALTER TABLE memories ADD COLUMN deleted_at TEXT")
-            if "deleted_by" not in memory_columns:
-                self._connection.execute("ALTER TABLE memories ADD COLUMN deleted_by TEXT")
-            if "event_date" not in memory_columns:
-                self._connection.execute("ALTER TABLE memories ADD COLUMN event_date TEXT")
-            self._connection.execute(
-                "INSERT OR REPLACE INTO metadata(key, value) VALUES('schema_version', ?)",
-                (str(self.SCHEMA_VERSION),),
-            )
+                \n")
+            try:
+                memory_columns = {
+                    row[1] for row in self._connection.execute("PRAGMA table_info(memories)")
+                }
+                if "deleted_at" not in memory_columns:
+                    self._connection.execute("ALTER TABLE memories ADD COLUMN deleted_at TEXT")
+                if "deleted_by" not in memory_columns:
+                    self._connection.execute("ALTER TABLE memories ADD COLUMN deleted_by TEXT")
+                if "event_date" not in memory_columns:
+                    self._connection.execute("ALTER TABLE memories ADD COLUMN event_date TEXT")
+
+                # Schema 7 is the last pre-ledger baseline. Existing versions
+                # 1-6 are upgraded by the legacy compatibility DDL above.
+                baseline_version = max(current_version, 7)
+                self._connection.execute(
+                    "INSERT INTO metadata(key, value) VALUES('schema_version', ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    (str(baseline_version),),
+                )
+                self._connection.commit()
+            except Exception:
+                self._connection.rollback()
+                raise
+
+            self._apply_migrations()
+
+    def _apply_migrations(self) -> None:
+        migrations = {8: self._migrate_7_to_8}
+        row = self._connection.execute(
+            "SELECT value FROM metadata WHERE key='schema_version'"
+        ).fetchone()
+        version = int(row["value"]) if row else 0
+        while version < self.SCHEMA_VERSION:
+            target = version + 1
+            migration = migrations.get(target)
+            if migration is None:
+                raise RuntimeError(f"Отсутствует миграция схемы {version} → {target}")
+            try:
+                self._connection.execute("BEGIN IMMEDIATE")
+                migration()
+                self._connection.execute(
+                    "UPDATE metadata SET value=? WHERE key='schema_version'", (str(target),)
+                )
+                self._connection.commit()
+            except Exception:
+                self._connection.rollback()
+                raise
+            version = target
+
+    def _migrate_7_to_8(self) -> None:
+        from datetime import datetime, timezone
+
+        self._connection.execute(
+            """CREATE TABLE IF NOT EXISTS schema_migrations (
+                version INTEGER PRIMARY KEY,
+                applied_at TEXT NOT NULL,
+                description TEXT NOT NULL
+            )"""
+        )
+        self._connection.execute(
+            "INSERT OR IGNORE INTO schema_migrations(version, applied_at, description) "
+            "VALUES(8, ?, ?)",
+            (datetime.now(timezone.utc).isoformat(), "Introduce sequential migration ledger"),
+        )
 
     def save_component(self, component: ComponentDescriptor) -> None:
         with self._lock, self._connection:
