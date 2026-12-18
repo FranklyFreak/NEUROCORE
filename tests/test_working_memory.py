@@ -69,6 +69,38 @@ class WorkingMemoryTests(unittest.TestCase):
         self.assertEqual(event["event_type"], "working_memory.route_requested")
         self.assertEqual(event["data"]["item_id"], item.item_id)
 
+    def test_route_handler_failure_is_visible_and_persisted_as_failed(self) -> None:
+        item = self.runtime.working_memory.add_text(
+            self.context.context_id, "Материал для отказоустойчивой маршрутизации", "test",
+        )
+        original_saver = self.runtime.store.save_event
+        self.runtime.event_bus.unsubscribe(original_saver)
+        observed = []
+
+        def failing_saver(event):
+            if event.event_type == "working_memory.route_requested":
+                raise OSError("simulated event journal failure")
+            original_saver(event)
+
+        self.runtime.event_bus.subscribe(failing_saver)
+        self.runtime.event_bus.subscribe(observed.append)
+
+        with self.assertRaisesRegex(RuntimeError, "публикация завершилась с ошибкой"):
+            self.runtime.working_memory.route_item(
+                item.item_id, "knowledge.concept_service", "Проверка сбоя критического обработчика",
+            )
+
+        route = self.runtime.working_memory.routes(item.item_id)[0]
+        self.assertEqual(route["status"], "failed")
+        self.assertEqual(len(observed), 1)
+        self.assertEqual(observed[0].event_type, "working_memory.route_requested")
+        self.assertEqual(
+            self.runtime.store._connection.execute(
+                "SELECT COUNT(*) FROM events WHERE event_id=?", (route["event_id"],)
+            ).fetchone()[0],
+            0,
+        )
+
     def test_closed_context_cannot_be_reactivated(self) -> None:
         self.runtime.working_memory.set_context_status(self.context.context_id, "closed")
         with self.assertRaisesRegex(ValueError, "нельзя повторно активировать"):
