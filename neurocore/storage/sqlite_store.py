@@ -857,9 +857,10 @@ class SQLiteStore:
     def _migrate_8_to_9(self) -> None:
         from datetime import datetime, timezone
 
-        self._connection.executescript(
-            """
-            CREATE TABLE IF NOT EXISTS tasks (
+        # Use execute(), not executescript(): executescript would implicitly
+        # commit the surrounding migration transaction.
+        self._connection.execute(
+            """CREATE TABLE IF NOT EXISTS tasks (
                 task_id TEXT PRIMARY KEY,
                 title TEXT NOT NULL,
                 description TEXT NOT NULL DEFAULT '',
@@ -871,10 +872,14 @@ class SQLiteStore:
                 started_at TEXT,
                 finished_at TEXT,
                 metadata_json TEXT NOT NULL
-            );
-            CREATE INDEX IF NOT EXISTS idx_tasks_status_priority
-                ON tasks(status, priority DESC, updated_at DESC);
-            CREATE TABLE IF NOT EXISTS task_interruptions (
+            )"""
+        )
+        self._connection.execute(
+            "CREATE INDEX IF NOT EXISTS idx_tasks_status_priority "
+            "ON tasks(status, priority DESC, updated_at DESC)"
+        )
+        self._connection.execute(
+            """CREATE TABLE IF NOT EXISTS task_interruptions (
                 interruption_id TEXT PRIMARY KEY,
                 task_id TEXT NOT NULL REFERENCES tasks(task_id),
                 reason TEXT NOT NULL,
@@ -882,10 +887,11 @@ class SQLiteStore:
                 status TEXT NOT NULL CHECK(status IN ('open','resumed','dismissed')),
                 occurred_at TEXT NOT NULL,
                 resolved_at TEXT
-            );
-            CREATE INDEX IF NOT EXISTS idx_task_interruptions_task
-                ON task_interruptions(task_id, occurred_at DESC);
-            """
+            )"""
+        )
+        self._connection.execute(
+            "CREATE INDEX IF NOT EXISTS idx_task_interruptions_task "
+            "ON task_interruptions(task_id, occurred_at DESC)"
         )
         context_columns = {
             row[1] for row in self._connection.execute("PRAGMA table_info(working_contexts)")
@@ -1064,6 +1070,31 @@ class SQLiteStore:
                 "SELECT * FROM working_contexts WHERE context_id=?", (context_id,)
             ).fetchone()
         return dict(row)
+
+    def cancel_task(self, task_id: str) -> dict[str, Any]:
+        from datetime import datetime, timezone
+        now = datetime.now(timezone.utc).isoformat()
+        with self._lock, self._connection:
+            row = self._connection.execute(
+                "SELECT status FROM tasks WHERE task_id=?", (task_id,)
+            ).fetchone()
+            if row is None:
+                raise KeyError(task_id)
+            if row["status"] in {"completed", "cancelled"}:
+                raise ValueError("Задача уже завершена")
+            self._connection.execute(
+                "UPDATE task_interruptions SET status='dismissed',resolved_at=? "
+                "WHERE task_id=? AND status='open'",
+                (now, task_id),
+            )
+            self._connection.execute(
+                "UPDATE tasks SET status='cancelled',updated_at=?,finished_at=? WHERE task_id=?",
+                (now, now, task_id),
+            )
+            task = self._connection.execute(
+                "SELECT * FROM tasks WHERE task_id=?", (task_id,)
+            ).fetchone()
+        return self._task_from_row(task)
 
     @staticmethod
     def _working_item_from_row(row: sqlite3.Row) -> dict[str, Any]:
