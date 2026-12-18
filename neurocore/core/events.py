@@ -39,6 +39,14 @@ class SystemEvent:
 EventHandler = Callable[[SystemEvent], None]
 
 
+@dataclass(frozen=True, slots=True)
+class EventHandlerFailure:
+    event_id: str
+    handler_name: str
+    exception_type: str
+    message: str
+
+
 class EventBus:
     """In-process event dispatcher; handlers run synchronously in registration order."""
 
