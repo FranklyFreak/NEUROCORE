@@ -383,6 +383,21 @@ class SQLiteStore:
         with self._lock:
             return [dict(row) for row in self._connection.execute(query, params).fetchall()]
 
+    def event_log_stats(self) -> dict[str, Any]:
+        """Return non-destructive event-journal growth diagnostics."""
+        with self._lock:
+            row = self._connection.execute(
+                "SELECT COUNT(*) AS event_count, MIN(occurred_at) AS oldest_event, "
+                "MAX(occurred_at) AS newest_event FROM events"
+            ).fetchone()
+            database_bytes = self.database_path.stat().st_size if self.database_path.exists() else 0
+        return {
+            "event_count": int(row["event_count"]),
+            "oldest_event": row["oldest_event"],
+            "newest_event": row["newest_event"],
+            "database_bytes": database_bytes,
+        }
+
     def recent_events(self, limit: int = 100) -> list[dict[str, Any]]:
         with self._lock:
             rows = self._connection.execute(
