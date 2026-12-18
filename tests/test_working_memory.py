@@ -109,7 +109,7 @@ class WorkingMemoryTests(unittest.TestCase):
         self.runtime = NeuroCore(self.data_dir)
         self.assertEqual(self.runtime.memory.get(memory.memory_id).content, "Существующая долговременная запись")
         self.assertEqual(self.runtime.store._connection.execute(
-            "SELECT value FROM metadata WHERE key='schema_version'").fetchone()[0], "7")
+            "SELECT value FROM metadata WHERE key='schema_version'").fetchone()[0], "8")
         self.assertEqual(self.runtime.working_memory.list_contexts(), [])
 
 
