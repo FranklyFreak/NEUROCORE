@@ -101,11 +101,16 @@ class SemanticMemoryService:
     COMPONENT_ID = "memory.semantic_memory_service"
 
     def __init__(self, store: SQLiteStore, event_bus: EventBus,
-                 provider: EmbeddingProvider | None = None) -> None:
+                 provider: EmbeddingProvider | None = None,
+                 model_name: str | None = None) -> None:
         self.store = store
         self.event_bus = event_bus
         cache_dir = store.database_path.parent / "embedding_models"
-        self.provider = provider or FastEmbedProvider(cache_dir=cache_dir, threads=4)
+        self.provider = provider or FastEmbedProvider(
+            model_name=model_name or DEFAULT_EMBEDDING_MODEL,
+            cache_dir=cache_dir,
+            threads=4,
+        )
 
     @staticmethod
     def _embedding_text(memory: MemoryItem) -> str:
@@ -163,7 +168,7 @@ class SemanticMemoryService:
         return indexed
 
     def search(self, query: str, limit: int = 20, min_score: float | None = None,
-               update_index: bool = True) -> list[SemanticSearchResult]:
+               update_index: bool = False) -> list[SemanticSearchResult]:
         query = query.strip()
         if not query:
             return []
