@@ -109,7 +109,7 @@ class KnowledgeTests(unittest.TestCase):
         ).fetchone())
         self.assertEqual(self.runtime.store._connection.execute(
             "SELECT value FROM metadata WHERE key='schema_version'"
-        ).fetchone()[0], "8")
+        ).fetchone()[0], "9")
 
     def test_v5_database_upgrade_adds_consolidation_tables_without_changing_memory(self) -> None:
         memory = self.runtime.memory.create("semantic", "Сохранённое знание до обновления", "test:user")
@@ -126,7 +126,7 @@ class KnowledgeTests(unittest.TestCase):
             ).fetchone())
         self.assertEqual(self.runtime.store._connection.execute(
             "SELECT value FROM metadata WHERE key='schema_version'"
-        ).fetchone()[0], "8")
+        ).fetchone()[0], "9")
 
     def test_v3_database_upgrade_preserves_memories_and_associations(self) -> None:
         first = self.runtime.memory.create("episodic", "Создал запись", "test:user")
@@ -145,7 +145,7 @@ class KnowledgeTests(unittest.TestCase):
         self.assertEqual(len(self.runtime.memory.links(first.memory_id)), 1)
         self.assertEqual(self.runtime.store._connection.execute(
             "SELECT value FROM metadata WHERE key='schema_version'"
-        ).fetchone()[0], "8")
+        ).fetchone()[0], "9")
         self.assertIsNotNone(self.runtime.store._connection.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='memory_embeddings'"
         ).fetchone())
