@@ -16,6 +16,7 @@ from neurocore.visualization.graph_canvas import GraphCanvas
 from neurocore.visualization.memory_canvas import MemoryGraphCanvas
 from neurocore.visualization.knowledge_canvas import ConceptGraphCanvas
 from neurocore.visualization import ru
+from neurocore.visualization.tasks_tab import TasksTab
 
 
 class MainWindow(QMainWindow):
@@ -48,6 +49,8 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self._build_knowledge_tab(), "Понятия и знания")
         self.tabs.addTab(self._build_consolidation_tab(), "Консолидация")
         self.tabs.addTab(self._build_working_memory_tab(), "Рабочая память")
+        self.tasks_tab = TasksTab(self.runtime)
+        self.tabs.addTab(self.tasks_tab, "Задачи")
         self.setCentralWidget(self.tabs)
         self.setStyleSheet("""
             QMainWindow, QWidget { background: #101827; color: #dce8ff; }
