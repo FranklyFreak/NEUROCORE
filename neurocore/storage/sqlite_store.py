@@ -12,7 +12,7 @@ from neurocore.core.events import SystemEvent
 
 
 class SQLiteStore:
-    SCHEMA_VERSION = 9
+    SCHEMA_VERSION = 10
 
     def __init__(self, database_path: Path) -> None:
         self.database_path = Path(database_path)
@@ -296,7 +296,7 @@ class SQLiteStore:
             self._apply_migrations()
 
     def _apply_migrations(self) -> None:
-        migrations = {8: self._migrate_7_to_8, 9: self._migrate_8_to_9}
+        migrations = {8: self._migrate_7_to_8, 9: self._migrate_8_to_9, 10: self._migrate_9_to_10}
         row = self._connection.execute(
             "SELECT value FROM metadata WHERE key='schema_version'"
         ).fetchone()
@@ -909,6 +909,41 @@ class SQLiteStore:
             (datetime.now(timezone.utc).isoformat(), "Add persistent tasks and interruption history"),
         )
 
+    def _migrate_9_to_10(self) -> None:
+        from datetime import datetime, timezone
+
+        # Rebuild the route table so its state reflects actual dispatch outcome.
+        # Existing v9 rows were recorded as emitted and remain so after upgrade.
+        self._connection.execute("ALTER TABLE working_routes RENAME TO working_routes_v9")
+        self._connection.execute(
+            """CREATE TABLE working_routes (
+                route_id TEXT PRIMARY KEY,
+                item_id TEXT NOT NULL REFERENCES working_items(item_id),
+                destination_component_id TEXT NOT NULL REFERENCES components(component_id),
+                rationale TEXT NOT NULL,
+                event_id TEXT NOT NULL UNIQUE,
+                status TEXT NOT NULL CHECK(status IN ('pending','emitted','failed')),
+                created_at TEXT NOT NULL
+            )"""
+        )
+        self._connection.execute(
+            """INSERT INTO working_routes(
+                route_id,item_id,destination_component_id,rationale,event_id,status,created_at
+            )
+            SELECT route_id,item_id,destination_component_id,rationale,event_id,status,created_at
+            FROM working_routes_v9"""
+        )
+        self._connection.execute("DROP TABLE working_routes_v9")
+        self._connection.execute(
+            "CREATE INDEX idx_working_routes_item ON working_routes(item_id, created_at DESC)"
+        )
+        self._connection.execute(
+            "INSERT OR IGNORE INTO schema_migrations(version, applied_at, description) "
+            "VALUES(10, ?, ?)",
+            (datetime.now(timezone.utc).isoformat(),
+             "Track pending, emitted and failed working-memory route dispatches"),
+        )
+
     @staticmethod
     def _task_from_row(row: sqlite3.Row) -> dict[str, Any]:
         item = dict(row)
@@ -1217,11 +1252,32 @@ class SQLiteStore:
         now = datetime.now(timezone.utc).isoformat()
         with self._lock, self._connection:
             self._connection.execute(
-                "INSERT INTO working_routes(route_id,item_id,destination_component_id,rationale,event_id,status,created_at) VALUES(?,?,?,?,?,'emitted',?)",
+                "INSERT INTO working_routes(route_id,item_id,destination_component_id,rationale,event_id,status,created_at) VALUES(?,?,?,?,?,'pending',?)",
                 (route_id, item_id, destination_component_id, rationale, event_id, now),
             )
             row = self._connection.execute("SELECT * FROM working_routes WHERE route_id=?", (route_id,)).fetchone()
         return dict(row)
+
+    def update_working_route_status(self, route_id: str, status: str) -> dict[str, Any]:
+        if status not in {"emitted", "failed"}:
+            raise ValueError("Недопустимый статус маршрута")
+        with self._lock, self._connection:
+            cursor = self._connection.execute(
+                "UPDATE working_routes SET status=? WHERE route_id=? AND status='pending'",
+                (status, route_id),
+            )
+            if cursor.rowcount != 1:
+                row = self._connection.execute(
+                    "SELECT * FROM working_routes WHERE route_id=?", (route_id,)
+                ).fetchone()
+                if row is None:
+                    raise KeyError(route_id)
+                if row["status"] != status:
+                    raise ValueError("Статус маршрута уже изменён")
+            row = self._connection.execute(
+                "SELECT * FROM working_routes WHERE route_id=?", (route_id,)
+            ).fetchone()
+            return dict(row)
 
     def working_routes(self, item_id: str | None = None) -> list[dict[str, Any]]:
         query = "SELECT * FROM working_routes"; params: tuple[Any, ...] = ()
