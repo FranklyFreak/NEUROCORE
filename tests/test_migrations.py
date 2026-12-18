@@ -9,7 +9,7 @@ from neurocore.core.runtime import NeuroCore
 
 
 class MigrationTests(unittest.TestCase):
-    def test_v7_database_is_backed_up_and_migrated_to_v8(self):
+    def test_legacy_database_is_backed_up_and_migrated_to_v9(self):
         with TemporaryDirectory() as temp:
             data_dir = Path(temp)
             runtime = NeuroCore(data_dir)
@@ -28,14 +28,14 @@ class MigrationTests(unittest.TestCase):
                     store._connection.execute(
                         "SELECT value FROM metadata WHERE key='schema_version'"
                     ).fetchone()[0],
-                    "8",
+                    "9",
                 )
                 self.assertEqual(store.get_memory(memory.memory_id).content, "Сохраняемая запись")
                 self.assertEqual(
                     store._connection.execute(
-                        "SELECT COUNT(*) FROM schema_migrations WHERE version=8"
+                        "SELECT COUNT(*) FROM schema_migrations WHERE version IN (8,9)"
                     ).fetchone()[0],
-                    1,
+                    2,
                 )
             finally:
                 store.close()
