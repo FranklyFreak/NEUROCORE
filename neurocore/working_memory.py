@@ -25,6 +25,7 @@ class WorkingContext:
     source: str
     created_at: str
     updated_at: str
+    task_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
