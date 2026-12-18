@@ -1,0 +1,173 @@
+"""Bounded, provenance-aware working contexts and explicit routing requests."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Any
+from uuid import uuid4
+
+from neurocore.core.events import EventBus, SystemEvent
+from neurocore.core.components import ComponentRegistry
+from neurocore.storage.sqlite_store import SQLiteStore
+from neurocore.memory.service import MemoryService
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+@dataclass(frozen=True, slots=True)
+class WorkingContext:
+    context_id: str
+    name: str
+    status: str
+    capacity: int
+    source: str
+    created_at: str
+    updated_at: str
+
+
+@dataclass(frozen=True, slots=True)
+class WorkingItem:
+    item_id: str
+    context_id: str
+    item_type: str
+    content: str
+    source: str
+    memory_id: str | None
+    priority: float
+    focused: bool
+    status: str
+    position: int
+    created_at: str
+    updated_at: str
+    metadata: dict[str, Any]
+
+
+class WorkingMemoryService:
+    """Stores temporary task context separately from long-term memories.
+
+    Closed/removed entries remain as history; they are not silently deleted.
+    Routing emits a factual event and records the request, but does not claim
+    that the destination subsystem has processed the item.
+    """
+
+    CONTEXT_STATUSES = {"active", "paused", "closed"}
+    ITEM_STATUSES = {"active", "removed"}
+
+    def __init__(self, store: SQLiteStore, event_bus: EventBus,
+                 memory: MemoryService, registry: ComponentRegistry) -> None:
+        self.store = store
+        self.event_bus = event_bus
+        self.memory = memory
+        self.registry = registry
+
+    def create_context(self, name: str, source: str, capacity: int = 12) -> WorkingContext:
+        name, source = name.strip(), source.strip()
+        if not name or not source:
+            raise ValueError("Название контекста и источник обязательны")
+        if not isinstance(capacity, int) or capacity < 1 or capacity > 500:
+            raise ValueError("Вместимость должна быть целым числом от 1 до 500")
+        context = WorkingContext(**self.store.create_working_context(str(uuid4()), name, capacity, source))
+        self._emit("working_memory.context_created", "working_memory.service",
+                   "Working-memory context created", {"context_id": context.context_id, "capacity": capacity})
+        return context
+
+    def list_contexts(self, status: str | None = None) -> list[WorkingContext]:
+        return [WorkingContext(**row) for row in self.store.list_working_contexts(status)]
+
+    def get_context(self, context_id: str) -> WorkingContext:
+        return WorkingContext(**self.store.get_working_context(context_id))
+
+    def set_context_status(self, context_id: str, status: str) -> WorkingContext:
+        if status not in self.CONTEXT_STATUSES:
+            raise ValueError("Недопустимый статус контекста")
+        current = self.get_context(context_id)
+        if current.status == "closed" and status != "closed":
+            raise ValueError("Закрытый контекст нельзя повторно активировать")
+        context = self.store.update_working_context_status(context_id, status)
+        self._emit(f"working_memory.context_{status}", "working_memory.service",
+                   f"Working-memory context {status}", {"context_id": context_id})
+        return WorkingContext(**context)
+
+    def add_text(self, context_id: str, content: str, source: str,
+                 priority: float = 0.5, metadata: dict[str, Any] | None = None) -> WorkingItem:
+        content, source = content.strip(), source.strip()
+        if not content or not source:
+            raise ValueError("Текст и источник обязательны")
+        self._validate_priority(priority)
+        item = self.store.create_working_item(
+            str(uuid4()), context_id, "text", content, source, None,
+            priority, metadata or {},
+        )
+        self._emit("working_memory.item_added", "working_memory.service",
+                   "Text added to working memory", {"context_id": context_id, "item_id": item["item_id"], "item_type": "text"})
+        return WorkingItem(**item)
+
+    def add_memory_reference(self, context_id: str, memory_id: str,
+                             priority: float = 0.5) -> WorkingItem:
+        self._validate_priority(priority)
+        memory = self.memory.get(memory_id)
+        item = self.store.create_working_item(
+            str(uuid4()), context_id, "memory_reference", memory.content,
+            f"memory:{memory.source}", memory_id, priority,
+            {"memory_type": memory.memory_type, "memory_created_at": memory.created_at},
+        )
+        self._emit("working_memory.memory_referenced", "working_memory.service",
+                   "Long-term memory referenced in working context",
+                   {"context_id": context_id, "item_id": item["item_id"], "memory_id": memory_id})
+        return WorkingItem(**item)
+
+    def list_items(self, context_id: str, status: str | None = None) -> list[WorkingItem]:
+        return [WorkingItem(**row) for row in self.store.list_working_items(context_id, status)]
+
+    def get_item(self, item_id: str) -> WorkingItem:
+        return WorkingItem(**self.store.get_working_item(item_id))
+
+    def routes(self, item_id: str | None = None) -> list[dict[str, Any]]:
+        return self.store.working_routes(item_id)
+
+    def focus(self, item_id: str) -> WorkingItem:
+        row = self.store.focus_working_item(item_id)
+        self._emit("working_memory.focus_changed", "working_memory.service",
+                   "Working-memory focus changed", {"context_id": row["context_id"], "item_id": item_id})
+        return WorkingItem(**row)
+
+    def set_priority(self, item_id: str, priority: float) -> WorkingItem:
+        self._validate_priority(priority)
+        return WorkingItem(**self.store.update_working_item_priority(item_id, priority))
+
+    def remove_item(self, item_id: str) -> WorkingItem:
+        row = self.store.remove_working_item(item_id)
+        self._emit("working_memory.item_removed", "working_memory.service",
+                   "Item removed from active working memory", {"context_id": row["context_id"], "item_id": item_id})
+        return WorkingItem(**row)
+
+    def route_item(self, item_id: str, destination_component_id: str, rationale: str) -> dict[str, Any]:
+        rationale = rationale.strip()
+        if not rationale:
+            raise ValueError("Укажи основание маршрутизации")
+        destination = self.registry.get(destination_component_id)
+        row = self.store.get_working_item(item_id)
+        context = self.get_context(row["context_id"])
+        if context.status != "active" or row["status"] != "active":
+            raise ValueError("Маршрутизировать можно только активный элемент активного контекста")
+        event = SystemEvent.create(
+            "working_memory.route_requested", "working_memory.service",
+            f"Working-memory item routed to {destination.component_id}",
+            {"route_id": str(uuid4()), "item_id": item_id, "context_id": context.context_id,
+             "destination_component_id": destination.component_id, "rationale": rationale},
+        )
+        route = self.store.create_working_route(
+            event.data["route_id"], item_id, destination.component_id, rationale, event.event_id,
+        )
+        self.event_bus.publish(event)
+        return route
+
+    @staticmethod
+    def _validate_priority(priority: float) -> None:
+        if not isinstance(priority, (int, float)) or not 0.0 <= float(priority) <= 1.0:
+            raise ValueError("Приоритет должен быть числом от 0 до 1")
+
+    def _emit(self, event_type: str, source_id: str, message: str, data: dict[str, Any]) -> None:
+        self.event_bus.publish(SystemEvent.create(event_type, source_id, message, data))

@@ -1,0 +1,887 @@
+"""SQLite persistence for component topology and real runtime events."""
+from __future__ import annotations
+
+import json
+import sqlite3
+from pathlib import Path
+from threading import RLock
+from typing import Any
+
+from neurocore.core.components import ComponentDescriptor
+from neurocore.core.events import SystemEvent
+
+
+class SQLiteStore:
+    SCHEMA_VERSION = 7
+
+    def __init__(self, database_path: Path) -> None:
+        self.database_path = Path(database_path)
+        self.database_path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = RLock()
+        self._connection = sqlite3.connect(self.database_path, check_same_thread=False)
+        self._connection.row_factory = sqlite3.Row
+        self._initialize()
+
+    def _initialize(self) -> None:
+        with self._lock, self._connection:
+            self._connection.execute("PRAGMA foreign_keys = ON")
+            self._connection.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS metadata (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS components (
+                    component_id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    area TEXT NOT NULL,
+                    component_type TEXT NOT NULL,
+                    description TEXT NOT NULL,
+                    status TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS connections (
+                    source_id TEXT NOT NULL REFERENCES components(component_id),
+                    target_id TEXT NOT NULL REFERENCES components(component_id),
+                    relation_type TEXT NOT NULL,
+                    PRIMARY KEY (source_id, target_id, relation_type)
+                );
+                CREATE TABLE IF NOT EXISTS events (
+                    event_id TEXT PRIMARY KEY,
+                    event_type TEXT NOT NULL,
+                    source_id TEXT NOT NULL,
+                    message TEXT NOT NULL,
+                    occurred_at TEXT NOT NULL,
+                    data_json TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_events_occurred_at ON events(occurred_at DESC);
+                CREATE TABLE IF NOT EXISTS memories (
+                    memory_id TEXT PRIMARY KEY,
+                    memory_type TEXT NOT NULL CHECK(memory_type IN ('episodic', 'semantic')),
+                    content TEXT NOT NULL,
+                    source TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    tags_json TEXT NOT NULL,
+                    metadata_json TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_memories_created_at ON memories(created_at DESC);
+                CREATE INDEX IF NOT EXISTS idx_memories_type ON memories(memory_type);
+                CREATE TABLE IF NOT EXISTS memory_audit (
+                    audit_id TEXT PRIMARY KEY,
+                    memory_id TEXT NOT NULL,
+                    action TEXT NOT NULL,
+                    actor TEXT NOT NULL,
+                    occurred_at TEXT NOT NULL,
+                    before_json TEXT,
+                    after_json TEXT
+                );
+                CREATE INDEX IF NOT EXISTS idx_memory_audit_memory ON memory_audit(memory_id, occurred_at);
+                CREATE TABLE IF NOT EXISTS memory_links (
+                    link_id TEXT PRIMARY KEY,
+                    source_id TEXT NOT NULL REFERENCES memories(memory_id) ON DELETE CASCADE,
+                    target_id TEXT NOT NULL REFERENCES memories(memory_id) ON DELETE CASCADE,
+                    relation_type TEXT NOT NULL,
+                    rationale TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    source TEXT NOT NULL,
+                    strength REAL NOT NULL CHECK(strength >= 0.0 AND strength <= 1.0),
+                    UNIQUE(source_id, target_id, relation_type),
+                    CHECK(source_id <> target_id)
+                );
+                CREATE INDEX IF NOT EXISTS idx_memory_links_source ON memory_links(source_id);
+                CREATE INDEX IF NOT EXISTS idx_memory_links_target ON memory_links(target_id);
+                CREATE TABLE IF NOT EXISTS concepts (
+                    concept_id TEXT PRIMARY KEY,
+                    canonical_name TEXT NOT NULL,
+                    normalized_name TEXT NOT NULL UNIQUE,
+                    description TEXT NOT NULL DEFAULT '',
+                    source TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    metadata_json TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS concept_aliases (
+                    alias_id TEXT PRIMARY KEY,
+                    concept_id TEXT NOT NULL REFERENCES concepts(concept_id) ON DELETE CASCADE,
+                    alias TEXT NOT NULL,
+                    normalized_alias TEXT NOT NULL UNIQUE,
+                    rationale TEXT NOT NULL,
+                    source TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_concept_aliases_concept ON concept_aliases(concept_id);
+                CREATE TABLE IF NOT EXISTS memory_concepts (
+                    link_id TEXT PRIMARY KEY,
+                    memory_id TEXT NOT NULL REFERENCES memories(memory_id) ON DELETE CASCADE,
+                    concept_id TEXT NOT NULL REFERENCES concepts(concept_id) ON DELETE CASCADE,
+                    relation_type TEXT NOT NULL CHECK(relation_type IN ('mentions','describes','evidence_for','contradicts')),
+                    rationale TEXT NOT NULL,
+                    source TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    UNIQUE(memory_id, concept_id, relation_type)
+                );
+                CREATE INDEX IF NOT EXISTS idx_memory_concepts_memory ON memory_concepts(memory_id);
+                CREATE INDEX IF NOT EXISTS idx_memory_concepts_concept ON memory_concepts(concept_id);
+                CREATE TABLE IF NOT EXISTS concept_relations (
+                    relation_id TEXT PRIMARY KEY,
+                    source_concept_id TEXT NOT NULL REFERENCES concepts(concept_id) ON DELETE CASCADE,
+                    target_concept_id TEXT NOT NULL REFERENCES concepts(concept_id) ON DELETE CASCADE,
+                    relation_type TEXT NOT NULL CHECK(relation_type IN ('is_a','instance_of','part_of','related_to','causes','precedes','supports','contradicts')),
+                    rationale TEXT NOT NULL,
+                    source TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    UNIQUE(source_concept_id, target_concept_id, relation_type),
+                    CHECK(source_concept_id <> target_concept_id)
+                );
+                CREATE INDEX IF NOT EXISTS idx_concept_relations_source ON concept_relations(source_concept_id);
+                CREATE INDEX IF NOT EXISTS idx_concept_relations_target ON concept_relations(target_concept_id);
+                CREATE TABLE IF NOT EXISTS memory_embeddings (
+                    memory_id TEXT NOT NULL REFERENCES memories(memory_id) ON DELETE CASCADE,
+                    model_name TEXT NOT NULL,
+                    content_hash TEXT NOT NULL,
+                    dimensions INTEGER NOT NULL CHECK(dimensions > 0),
+                    vector_json TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY(memory_id, model_name)
+                );
+                CREATE INDEX IF NOT EXISTS idx_memory_embeddings_model ON memory_embeddings(model_name);
+                CREATE TABLE IF NOT EXISTS knowledge_candidates (
+                    candidate_id TEXT PRIMARY KEY,
+                    candidate_text TEXT NOT NULL,
+                    normalized_text TEXT NOT NULL,
+                    candidate_type TEXT NOT NULL CHECK(candidate_type IN ('semantic_statement')),
+                    status TEXT NOT NULL CHECK(status IN ('pending','accepted','rejected','deferred')),
+                    rationale TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE(normalized_text)
+                );
+                CREATE TABLE IF NOT EXISTS candidate_evidence (
+                    candidate_id TEXT NOT NULL REFERENCES knowledge_candidates(candidate_id) ON DELETE CASCADE,
+                    memory_id TEXT NOT NULL REFERENCES memories(memory_id),
+                    source_snapshot TEXT NOT NULL,
+                    memory_source TEXT NOT NULL,
+                    PRIMARY KEY(candidate_id, memory_id)
+                );
+                CREATE INDEX IF NOT EXISTS idx_candidates_status ON knowledge_candidates(status, created_at);
+                CREATE INDEX IF NOT EXISTS idx_candidate_evidence_memory ON candidate_evidence(memory_id);
+                CREATE TABLE IF NOT EXISTS candidate_relations (
+                    relation_id TEXT PRIMARY KEY,
+                    source_candidate_id TEXT NOT NULL REFERENCES knowledge_candidates(candidate_id) ON DELETE CASCADE,
+                    target_candidate_id TEXT NOT NULL REFERENCES knowledge_candidates(candidate_id) ON DELETE CASCADE,
+                    relation_type TEXT NOT NULL CHECK(relation_type IN ('possible_duplicate','possible_conflict')),
+                    similarity REAL NOT NULL CHECK(similarity >= 0.0 AND similarity <= 1.0),
+                    rationale TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    UNIQUE(source_candidate_id,target_candidate_id,relation_type),
+                    CHECK(source_candidate_id <> target_candidate_id)
+                );
+                CREATE INDEX IF NOT EXISTS idx_candidate_relations_source ON candidate_relations(source_candidate_id);
+                CREATE TABLE IF NOT EXISTS working_contexts (
+                    context_id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    status TEXT NOT NULL CHECK(status IN ('active','paused','closed')),
+                    capacity INTEGER NOT NULL CHECK(capacity > 0),
+                    source TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_working_contexts_status ON working_contexts(status, updated_at DESC);
+                CREATE TABLE IF NOT EXISTS working_items (
+                    item_id TEXT PRIMARY KEY,
+                    context_id TEXT NOT NULL REFERENCES working_contexts(context_id) ON DELETE CASCADE,
+                    item_type TEXT NOT NULL CHECK(item_type IN ('text','memory_reference')),
+                    content TEXT NOT NULL,
+                    source TEXT NOT NULL,
+                    memory_id TEXT REFERENCES memories(memory_id),
+                    priority REAL NOT NULL CHECK(priority >= 0.0 AND priority <= 1.0),
+                    focused INTEGER NOT NULL DEFAULT 0 CHECK(focused IN (0,1)),
+                    status TEXT NOT NULL CHECK(status IN ('active','removed')),
+                    position INTEGER NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    metadata_json TEXT NOT NULL,
+                    CHECK((item_type='memory_reference' AND memory_id IS NOT NULL) OR
+                          (item_type='text' AND memory_id IS NULL))
+                );
+                CREATE INDEX IF NOT EXISTS idx_working_items_context ON working_items(context_id, status, position);
+                CREATE UNIQUE INDEX IF NOT EXISTS idx_working_items_one_focus ON working_items(context_id) WHERE focused=1 AND status='active';
+                CREATE TABLE IF NOT EXISTS working_routes (
+                    route_id TEXT PRIMARY KEY,
+                    item_id TEXT NOT NULL REFERENCES working_items(item_id),
+                    destination_component_id TEXT NOT NULL REFERENCES components(component_id),
+                    rationale TEXT NOT NULL,
+                    event_id TEXT NOT NULL UNIQUE,
+                    status TEXT NOT NULL CHECK(status IN ('emitted')),
+                    created_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_working_routes_item ON working_routes(item_id, created_at DESC);
+                """
+            )
+            memory_columns = {row[1] for row in self._connection.execute("PRAGMA table_info(memories)")}
+            if "deleted_at" not in memory_columns:
+                self._connection.execute("ALTER TABLE memories ADD COLUMN deleted_at TEXT")
+            if "deleted_by" not in memory_columns:
+                self._connection.execute("ALTER TABLE memories ADD COLUMN deleted_by TEXT")
+            if "event_date" not in memory_columns:
+                self._connection.execute("ALTER TABLE memories ADD COLUMN event_date TEXT")
+            self._connection.execute(
+                "INSERT OR REPLACE INTO metadata(key, value) VALUES('schema_version', ?)",
+                (str(self.SCHEMA_VERSION),),
+            )
+
+    def save_component(self, component: ComponentDescriptor) -> None:
+        with self._lock, self._connection:
+            self._connection.execute(
+                """INSERT INTO components(component_id,name,area,component_type,description,status)
+                   VALUES(?,?,?,?,?,?)
+                   ON CONFLICT(component_id) DO UPDATE SET name=excluded.name, area=excluded.area,
+                   component_type=excluded.component_type, description=excluded.description,
+                   status=excluded.status""",
+                (component.component_id, component.name, component.area, component.component_type,
+                 component.description, component.status),
+            )
+
+    def save_connection(self, source_id: str, target_id: str, relation_type: str) -> None:
+        with self._lock, self._connection:
+            self._connection.execute(
+                "INSERT OR IGNORE INTO connections(source_id,target_id,relation_type) VALUES(?,?,?)",
+                (source_id, target_id, relation_type),
+            )
+
+    def save_event(self, event: SystemEvent) -> None:
+        with self._lock, self._connection:
+            self._connection.execute(
+                "INSERT INTO events(event_id,event_type,source_id,message,occurred_at,data_json) VALUES(?,?,?,?,?,?)",
+                (event.event_id, event.event_type, event.source_id, event.message,
+                 event.occurred_at, json.dumps(event.data, ensure_ascii=False, sort_keys=True)),
+            )
+
+    def components(self, area: str | None = None) -> list[dict[str, Any]]:
+        query = "SELECT * FROM components"
+        params: tuple[Any, ...] = ()
+        if area:
+            query += " WHERE area = ?"
+            params = (area,)
+        query += " ORDER BY area, name"
+        with self._lock:
+            return [dict(row) for row in self._connection.execute(query, params).fetchall()]
+
+    def connections(self, area: str | None = None) -> list[dict[str, Any]]:
+        query = """SELECT c.* FROM connections c
+                   JOIN components s ON s.component_id=c.source_id
+                   JOIN components t ON t.component_id=c.target_id"""
+        params: tuple[Any, ...] = ()
+        if area:
+            query += " WHERE s.area = ? OR t.area = ?"
+            params = (area, area)
+        query += " ORDER BY c.source_id, c.target_id"
+        with self._lock:
+            return [dict(row) for row in self._connection.execute(query, params).fetchall()]
+
+    def recent_events(self, limit: int = 100) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._connection.execute(
+                "SELECT * FROM events ORDER BY occurred_at DESC LIMIT ?", (limit,)
+            ).fetchall()
+        result = []
+        for row in rows:
+            item = dict(row)
+            item["data"] = json.loads(item.pop("data_json"))
+            result.append(item)
+        return result
+
+    def create_memory(self, memory_id: str, memory_type: str, content: str, source: str,
+                      tags: tuple[str, ...], metadata: dict[str, Any], created_at: str | None = None,
+                      event_date: str | None = None):
+        from datetime import datetime, timezone
+        from neurocore.memory.models import MemoryItem
+        created_at = created_at or datetime.now(timezone.utc).isoformat()
+        with self._lock, self._connection:
+            self._connection.execute(
+                """INSERT INTO memories(memory_id,memory_type,content,source,created_at,tags_json,metadata_json,event_date)
+                   VALUES(?,?,?,?,?,?,?,?)""",
+                (memory_id, memory_type, content, source, created_at,
+                 json.dumps(tags, ensure_ascii=False),
+                 json.dumps(metadata, ensure_ascii=False, sort_keys=True), event_date),
+            )
+        return MemoryItem(memory_id, memory_type, content, source, created_at, tags, metadata, event_date)
+
+    @staticmethod
+    def _memory_from_row(row: sqlite3.Row):
+        from neurocore.memory.models import MemoryItem
+        return MemoryItem(
+            memory_id=row["memory_id"], memory_type=row["memory_type"],
+            content=row["content"], source=row["source"], created_at=row["created_at"],
+            tags=tuple(json.loads(row["tags_json"])),
+            metadata=json.loads(row["metadata_json"]),
+            event_date=row["event_date"] if "event_date" in row.keys() else None,
+        )
+
+    def get_memory(self, memory_id: str):
+        with self._lock:
+            row = self._connection.execute(
+                "SELECT * FROM memories WHERE memory_id = ? AND deleted_at IS NULL", (memory_id,)
+            ).fetchone()
+        if row is None:
+            raise KeyError(memory_id)
+        return self._memory_from_row(row)
+
+    def list_memories(self, memory_type: str | None = None, limit: int = 500):
+        if limit < 1:
+            raise ValueError("limit must be positive")
+        query = "SELECT * FROM memories WHERE deleted_at IS NULL"
+        params: tuple[Any, ...] = ()
+        if memory_type:
+            query += " AND memory_type = ?"
+            params = (memory_type,)
+        query += " ORDER BY created_at ASC, memory_id ASC LIMIT ?"
+        params += (limit,)
+        with self._lock:
+            rows = self._connection.execute(query, params).fetchall()
+        return [self._memory_from_row(row) for row in rows]
+
+    def search_memories(self, query: str, memory_type: str | None = None, limit: int = 100):
+        if limit < 1:
+            raise ValueError("limit must be positive")
+        sql = "SELECT * FROM memories WHERE deleted_at IS NULL AND (content LIKE ? OR tags_json LIKE ?)"
+        pattern = f"%{query}%"
+        params: tuple[Any, ...] = (pattern, pattern)
+        if memory_type:
+            sql += " AND memory_type = ?"
+            params += (memory_type,)
+        sql += " ORDER BY created_at DESC LIMIT ?"
+        params += (limit,)
+        with self._lock:
+            rows = self._connection.execute(sql, params).fetchall()
+        return [self._memory_from_row(row) for row in rows]
+
+    @staticmethod
+    def _memory_payload(item: Any) -> dict[str, Any]:
+        return {
+            "memory_type": item.memory_type, "content": item.content,
+            "source": item.source, "created_at": item.created_at,
+            "event_date": item.event_date,
+            "tags": list(item.tags), "metadata": item.metadata,
+        }
+
+    def update_memory(self, memory_id: str, memory_type: str, content: str, source: str,
+                      tags: tuple[str, ...], metadata: dict[str, Any], event_date: str | None,
+                      actor: str, audit_id: str) -> Any:
+        from datetime import datetime, timezone
+        from neurocore.memory.models import MemoryItem
+        with self._lock, self._connection:
+            row = self._connection.execute(
+                "SELECT * FROM memories WHERE memory_id=? AND deleted_at IS NULL", (memory_id,)
+            ).fetchone()
+            if row is None:
+                raise KeyError(memory_id)
+            before = self._memory_from_row(row)
+            after = MemoryItem(memory_id, memory_type, content, source, before.created_at,
+                               tags, metadata, event_date)
+            self._connection.execute(
+                "UPDATE memories SET memory_type=?, content=?, source=?, event_date=?, tags_json=?, metadata_json=? WHERE memory_id=?",
+                (memory_type, content, source, event_date,
+                 json.dumps(tags, ensure_ascii=False),
+                 json.dumps(metadata, ensure_ascii=False, sort_keys=True), memory_id),
+            )
+            self._connection.execute(
+                "INSERT INTO memory_audit(audit_id,memory_id,action,actor,occurred_at,before_json,after_json) VALUES(?,?,?,?,?,?,?)",
+                (audit_id, memory_id, "updated", actor, datetime.now(timezone.utc).isoformat(),
+                 json.dumps(self._memory_payload(before), ensure_ascii=False, sort_keys=True),
+                 json.dumps(self._memory_payload(after), ensure_ascii=False, sort_keys=True)),
+            )
+        return after
+
+    def soft_delete_memory(self, memory_id: str, actor: str, audit_id: str) -> None:
+        from datetime import datetime, timezone
+        with self._lock, self._connection:
+            row = self._connection.execute(
+                "SELECT * FROM memories WHERE memory_id=? AND deleted_at IS NULL", (memory_id,)
+            ).fetchone()
+            if row is None:
+                raise KeyError(memory_id)
+            before = self._memory_from_row(row)
+            deleted_at = datetime.now(timezone.utc).isoformat()
+            self._connection.execute(
+                "UPDATE memories SET deleted_at=?, deleted_by=? WHERE memory_id=?",
+                (deleted_at, actor, memory_id),
+            )
+            self._connection.execute(
+                "INSERT INTO memory_audit(audit_id,memory_id,action,actor,occurred_at,before_json,after_json) VALUES(?,?,?,?,?,?,?)",
+                (audit_id, memory_id, "archived", actor, deleted_at,
+                 json.dumps(self._memory_payload(before), ensure_ascii=False, sort_keys=True), None),
+            )
+
+    def memory_audit(self, memory_id: str) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._connection.execute(
+                "SELECT * FROM memory_audit WHERE memory_id=? ORDER BY occurred_at, audit_id", (memory_id,)
+            ).fetchall()
+        result = []
+        for row in rows:
+            item = dict(row)
+            item["before"] = json.loads(item.pop("before_json")) if item["before_json"] else None
+            item["after"] = json.loads(item.pop("after_json")) if item["after_json"] else None
+            result.append(item)
+        return result
+
+    def create_memory_link(self, link_id: str, source_id: str, target_id: str,
+                           relation_type: str, rationale: str, source: str, strength: float):
+        from datetime import datetime, timezone
+        from neurocore.memory.models import MemoryLink
+        created_at = datetime.now(timezone.utc).isoformat()
+        with self._lock, self._connection:
+            self._connection.execute(
+                """INSERT INTO memory_links(link_id,source_id,target_id,relation_type,rationale,
+                   created_at,source,strength) VALUES(?,?,?,?,?,?,?,?)""",
+                (link_id, source_id, target_id, relation_type, rationale, created_at, source, strength),
+            )
+        return MemoryLink(link_id, source_id, target_id, relation_type, rationale,
+                          created_at, source, strength)
+
+    def memory_links(self, memory_id: str | None = None):
+        from neurocore.memory.models import MemoryLink
+        query = "SELECT * FROM memory_links"
+        params: tuple[Any, ...] = ()
+        if memory_id:
+            query += " WHERE source_id = ? OR target_id = ?"
+            params = (memory_id, memory_id)
+        query += " ORDER BY created_at ASC, link_id ASC"
+        with self._lock:
+            rows = self._connection.execute(query, params).fetchall()
+        return [MemoryLink(
+            row["link_id"], row["source_id"], row["target_id"], row["relation_type"],
+            row["rationale"], row["created_at"], row["source"], row["strength"],
+        ) for row in rows]
+
+    @staticmethod
+    def _concept_from_row(row: sqlite3.Row):
+        from neurocore.knowledge_models import Concept
+        return Concept(
+            concept_id=row["concept_id"], canonical_name=row["canonical_name"],
+            normalized_name=row["normalized_name"], description=row["description"],
+            source=row["source"], created_at=row["created_at"],
+            aliases=tuple(row["aliases"]), metadata=json.loads(row["metadata_json"]),
+        )
+
+    def _concept_with_aliases(self, row: sqlite3.Row):
+        aliases = self._connection.execute(
+            "SELECT alias FROM concept_aliases WHERE concept_id=? ORDER BY alias COLLATE NOCASE",
+            (row["concept_id"],),
+        ).fetchall()
+        values = dict(row)
+        values["aliases"] = [item["alias"] for item in aliases]
+        return self._concept_from_row(values)
+
+    def create_concept(self, concept_id: str, canonical_name: str, normalized_name: str,
+                       description: str, source: str, metadata: dict[str, Any]):
+        from datetime import datetime, timezone
+        created_at = datetime.now(timezone.utc).isoformat()
+        with self._lock, self._connection:
+            collision = self._connection.execute(
+                "SELECT concept_id, canonical_name FROM concepts WHERE normalized_name=?",
+                (normalized_name,),
+            ).fetchone()
+            alias_collision = self._connection.execute(
+                "SELECT c.concept_id, c.canonical_name, a.alias FROM concept_aliases a "
+                "JOIN concepts c ON c.concept_id=a.concept_id WHERE a.normalized_alias=?",
+                (normalized_name,),
+            ).fetchone()
+            if collision or alias_collision:
+                existing = collision or alias_collision
+                raise ValueError(f"Concept name already exists or is an alias of: {existing['canonical_name']}")
+            self._connection.execute(
+                "INSERT INTO concepts(concept_id,canonical_name,normalized_name,description,source,created_at,metadata_json) VALUES(?,?,?,?,?,?,?)",
+                (concept_id, canonical_name, normalized_name, description, source, created_at,
+                 json.dumps(metadata, ensure_ascii=False, sort_keys=True)),
+            )
+        return self.get_concept(concept_id)
+
+    def get_concept(self, concept_id: str):
+        with self._lock:
+            row = self._connection.execute("SELECT * FROM concepts WHERE concept_id=?", (concept_id,)).fetchone()
+            if row is None:
+                raise KeyError(concept_id)
+            return self._concept_with_aliases(row)
+
+    def find_concept(self, normalized_name: str):
+        with self._lock:
+            row = self._connection.execute(
+                "SELECT * FROM concepts WHERE normalized_name=?", (normalized_name,),
+            ).fetchone()
+            if row is None:
+                row = self._connection.execute(
+                    "SELECT c.* FROM concept_aliases a JOIN concepts c ON c.concept_id=a.concept_id WHERE a.normalized_alias=?",
+                    (normalized_name,),
+                ).fetchone()
+            return self._concept_with_aliases(row) if row is not None else None
+
+    def list_concepts(self, normalized_query: str = "", limit: int = 500):
+        if limit < 1:
+            raise ValueError("limit must be positive")
+        with self._lock:
+            if normalized_query:
+                rows = self._connection.execute(
+                    "SELECT DISTINCT c.* FROM concepts c LEFT JOIN concept_aliases a ON a.concept_id=c.concept_id "
+                    "WHERE c.normalized_name LIKE ? OR a.normalized_alias LIKE ? OR lower(c.description) LIKE ? "
+                    "ORDER BY c.canonical_name COLLATE NOCASE LIMIT ?",
+                    (f"%{normalized_query}%", f"%{normalized_query}%", f"%{normalized_query}%", limit),
+                ).fetchall()
+            else:
+                rows = self._connection.execute(
+                    "SELECT * FROM concepts ORDER BY canonical_name COLLATE NOCASE LIMIT ?", (limit,),
+                ).fetchall()
+            return [self._concept_with_aliases(row) for row in rows]
+
+    def add_concept_alias(self, alias_id: str, concept_id: str, alias: str,
+                          normalized_alias: str, rationale: str, source: str):
+        from datetime import datetime, timezone
+        created_at = datetime.now(timezone.utc).isoformat()
+        with self._lock, self._connection:
+            concept = self._connection.execute(
+                "SELECT normalized_name FROM concepts WHERE concept_id=?", (concept_id,),
+            ).fetchone()
+            if concept is None:
+                raise KeyError(concept_id)
+            if concept["normalized_name"] == normalized_alias:
+                raise ValueError("Alias is identical to the canonical concept name")
+            canonical_collision = self._connection.execute(
+                "SELECT canonical_name FROM concepts WHERE normalized_name=?", (normalized_alias,),
+            ).fetchone()
+            alias_collision = self._connection.execute(
+                "SELECT alias FROM concept_aliases WHERE normalized_alias=?", (normalized_alias,),
+            ).fetchone()
+            if canonical_collision or alias_collision:
+                raise ValueError("This alias is already used by another concept or alias")
+            self._connection.execute(
+                "INSERT INTO concept_aliases(alias_id,concept_id,alias,normalized_alias,rationale,source,created_at) VALUES(?,?,?,?,?,?,?)",
+                (alias_id, concept_id, alias, normalized_alias, rationale, source, created_at),
+            )
+
+    def create_memory_concept_link(self, link_id: str, memory_id: str, concept_id: str,
+                                   relation_type: str, rationale: str, source: str):
+        from datetime import datetime, timezone
+        from neurocore.knowledge_models import MemoryConceptLink
+        created_at = datetime.now(timezone.utc).isoformat()
+        with self._lock, self._connection:
+            self._connection.execute(
+                "INSERT INTO memory_concepts(link_id,memory_id,concept_id,relation_type,rationale,source,created_at) VALUES(?,?,?,?,?,?,?)",
+                (link_id, memory_id, concept_id, relation_type, rationale, source, created_at),
+            )
+        return MemoryConceptLink(link_id, memory_id, concept_id, relation_type, rationale, source, created_at)
+
+    def memory_concept_links(self, concept_id: str | None = None):
+        from neurocore.knowledge_models import MemoryConceptLink
+        query = "SELECT * FROM memory_concepts"
+        params: tuple[Any, ...] = ()
+        if concept_id:
+            query += " WHERE concept_id=?"
+            params = (concept_id,)
+        query += " ORDER BY created_at, link_id"
+        with self._lock:
+            rows = self._connection.execute(query, params).fetchall()
+        return [MemoryConceptLink(row["link_id"], row["memory_id"], row["concept_id"],
+                                  row["relation_type"], row["rationale"], row["source"], row["created_at"])
+                for row in rows]
+
+    def create_concept_relation(self, relation_id: str, source_concept_id: str, target_concept_id: str,
+                                relation_type: str, rationale: str, source: str):
+        from datetime import datetime, timezone
+        from neurocore.knowledge_models import ConceptRelation
+        created_at = datetime.now(timezone.utc).isoformat()
+        with self._lock, self._connection:
+            self._connection.execute(
+                "INSERT INTO concept_relations(relation_id,source_concept_id,target_concept_id,relation_type,rationale,source,created_at) VALUES(?,?,?,?,?,?,?)",
+                (relation_id, source_concept_id, target_concept_id, relation_type, rationale, source, created_at),
+            )
+        return ConceptRelation(relation_id, source_concept_id, target_concept_id,
+                               relation_type, rationale, source, created_at)
+
+    def concept_relations(self, concept_id: str | None = None):
+        from neurocore.knowledge_models import ConceptRelation
+        query = "SELECT * FROM concept_relations"
+        params: tuple[Any, ...] = ()
+        if concept_id:
+            query += " WHERE source_concept_id=? OR target_concept_id=?"
+            params = (concept_id, concept_id)
+        query += " ORDER BY created_at, relation_id"
+        with self._lock:
+            rows = self._connection.execute(query, params).fetchall()
+        return [ConceptRelation(row["relation_id"], row["source_concept_id"], row["target_concept_id"],
+                                row["relation_type"], row["rationale"], row["source"], row["created_at"])
+                for row in rows]
+
+    def save_embedding(self, memory_id: str, model_name: str, content_hash: str,
+                       vector: list[float]) -> None:
+        from datetime import datetime, timezone
+        if not vector or any(not isinstance(value, (int, float)) for value in vector):
+            raise ValueError("Embedding vector must contain numeric values")
+        with self._lock, self._connection:
+            exists = self._connection.execute(
+                "SELECT 1 FROM memories WHERE memory_id=?", (memory_id,)
+            ).fetchone()
+            if exists is None:
+                raise KeyError(memory_id)
+            self._connection.execute(
+                """INSERT INTO memory_embeddings(memory_id,model_name,content_hash,dimensions,vector_json,updated_at)
+                   VALUES(?,?,?,?,?,?)
+                   ON CONFLICT(memory_id,model_name) DO UPDATE SET
+                   content_hash=excluded.content_hash, dimensions=excluded.dimensions,
+                   vector_json=excluded.vector_json, updated_at=excluded.updated_at""",
+                (memory_id, model_name, content_hash, len(vector),
+                 json.dumps([float(value) for value in vector], separators=(",", ":"), allow_nan=False),
+                 datetime.now(timezone.utc).isoformat()),
+            )
+
+    def has_current_embedding(self, memory_id: str, model_name: str, content_hash: str) -> bool:
+        with self._lock:
+            row = self._connection.execute(
+                "SELECT 1 FROM memory_embeddings WHERE memory_id=? AND model_name=? AND content_hash=?",
+                (memory_id, model_name, content_hash),
+            ).fetchone()
+        return row is not None
+
+    def count_embeddings(self, model_name: str) -> int:
+        with self._lock:
+            return int(self._connection.execute(
+                "SELECT COUNT(*) FROM memory_embeddings WHERE model_name=?", (model_name,)
+            ).fetchone()[0])
+
+    def count_current_embeddings(self, model_name: str, current_hashes: dict[str, str]) -> int:
+        if not current_hashes:
+            return 0
+        with self._lock:
+            rows = self._connection.execute(
+                "SELECT memory_id,content_hash FROM memory_embeddings WHERE model_name=?", (model_name,)
+            ).fetchall()
+        return sum(1 for row in rows if current_hashes.get(row["memory_id"]) == row["content_hash"])
+
+    def list_embeddings(self, model_name: str) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._connection.execute(
+                "SELECT memory_id,model_name,content_hash,dimensions,vector_json,updated_at "
+                "FROM memory_embeddings WHERE model_name=? ORDER BY memory_id", (model_name,)
+            ).fetchall()
+        return [{**dict(row), "vector": json.loads(row["vector_json"])} for row in rows]
+
+    def create_knowledge_candidate(self, candidate_id: str, text: str, normalized: str,
+                                   candidate_type: str, rationale: str, memory_id: str,
+                                   source_snapshot: str, memory_source: str) -> bool:
+        from datetime import datetime, timezone
+        now = datetime.now(timezone.utc).isoformat()
+        with self._lock, self._connection:
+            existing = self._connection.execute(
+                "SELECT candidate_id FROM knowledge_candidates WHERE normalized_text=?", (normalized,)
+            ).fetchone()
+            if existing:
+                candidate_id = existing["candidate_id"]
+                cursor = self._connection.execute(
+                    "INSERT OR IGNORE INTO candidate_evidence(candidate_id,memory_id,source_snapshot,memory_source) VALUES(?,?,?,?)",
+                    (candidate_id, memory_id, source_snapshot, memory_source),
+                )
+                return "evidence_added" if cursor.rowcount else "unchanged"
+            self._connection.execute(
+                "INSERT INTO knowledge_candidates(candidate_id,candidate_text,normalized_text,candidate_type,status,rationale,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)",
+                (candidate_id, text, normalized, candidate_type, "pending", rationale, now, now),
+            )
+            self._connection.execute(
+                "INSERT INTO candidate_evidence(candidate_id,memory_id,source_snapshot,memory_source) VALUES(?,?,?,?)",
+                (candidate_id, memory_id, source_snapshot, memory_source),
+            )
+            return "created"
+
+    def list_knowledge_candidates(self, status: str | None = None):
+        query = "SELECT * FROM knowledge_candidates"
+        params = ()
+        if status:
+            query += " WHERE status=?"
+            params = (status,)
+        query += " ORDER BY created_at DESC, candidate_id"
+        with self._lock:
+            rows = self._connection.execute(query, params).fetchall()
+            result = []
+            for row in rows:
+                item = dict(row)
+                evidence = self._connection.execute(
+                    "SELECT ce.memory_id, ce.source_snapshot, ce.memory_source, m.memory_type, m.created_at, m.deleted_at "
+                    "FROM candidate_evidence ce JOIN memories m ON m.memory_id=ce.memory_id "
+                    "WHERE ce.candidate_id=? ORDER BY m.created_at, ce.memory_id", (row["candidate_id"],)
+                ).fetchall()
+                item["evidence"] = [dict(value) for value in evidence]
+                result.append(item)
+            return result
+
+    def replace_candidate_relations(self, relations: list[dict[str, Any]]) -> None:
+        from datetime import datetime, timezone
+        now = datetime.now(timezone.utc).isoformat()
+        with self._lock, self._connection:
+            self._connection.execute("DELETE FROM candidate_relations")
+            for relation in relations:
+                self._connection.execute(
+                    "INSERT INTO candidate_relations(relation_id,source_candidate_id,target_candidate_id,relation_type,similarity,rationale,created_at) VALUES(?,?,?,?,?,?,?)",
+                    (relation["relation_id"], relation["source_candidate_id"], relation["target_candidate_id"],
+                     relation["relation_type"], relation["similarity"], relation["rationale"], now),
+                )
+
+    def candidate_relations(self, candidate_id: str | None = None):
+        query = "SELECT * FROM candidate_relations"
+        params = ()
+        if candidate_id:
+            query += " WHERE source_candidate_id=? OR target_candidate_id=?"
+            params = (candidate_id, candidate_id)
+        query += " ORDER BY similarity DESC, relation_id"
+        with self._lock:
+            return [dict(row) for row in self._connection.execute(query, params).fetchall()]
+
+    def update_candidate_status(self, candidate_id: str, status: str):
+        from datetime import datetime, timezone
+        if status not in {"pending", "accepted", "rejected", "deferred"}:
+            raise ValueError("Unsupported candidate status")
+        with self._lock, self._connection:
+            cursor = self._connection.execute(
+                "UPDATE knowledge_candidates SET status=?, updated_at=? WHERE candidate_id=?",
+                (status, datetime.now(timezone.utc).isoformat(), candidate_id),
+            )
+            if cursor.rowcount != 1:
+                raise KeyError(candidate_id)
+            row = self._connection.execute(
+                "SELECT * FROM knowledge_candidates WHERE candidate_id=?", (candidate_id,)
+            ).fetchone()
+            return dict(row)
+
+    @staticmethod
+    def _working_item_from_row(row: sqlite3.Row) -> dict[str, Any]:
+        item = dict(row)
+        item["focused"] = bool(item["focused"])
+        item["metadata"] = json.loads(item.pop("metadata_json"))
+        return item
+
+    def create_working_context(self, context_id: str, name: str, capacity: int, source: str) -> dict[str, Any]:
+        from datetime import datetime, timezone
+        now = datetime.now(timezone.utc).isoformat()
+        with self._lock, self._connection:
+            self._connection.execute(
+                "INSERT INTO working_contexts(context_id,name,status,capacity,source,created_at,updated_at) VALUES(?,?,'active',?,?,?,?)",
+                (context_id, name, capacity, source, now, now),
+            )
+            row = self._connection.execute("SELECT * FROM working_contexts WHERE context_id=?", (context_id,)).fetchone()
+        return dict(row)
+
+    def list_working_contexts(self, status: str | None = None) -> list[dict[str, Any]]:
+        query = "SELECT * FROM working_contexts"
+        params: tuple[Any, ...] = ()
+        if status:
+            query += " WHERE status=?"; params = (status,)
+        query += " ORDER BY CASE status WHEN 'active' THEN 0 WHEN 'paused' THEN 1 ELSE 2 END, updated_at DESC"
+        with self._lock:
+            return [dict(row) for row in self._connection.execute(query, params).fetchall()]
+
+    def get_working_context(self, context_id: str) -> dict[str, Any]:
+        with self._lock:
+            row = self._connection.execute("SELECT * FROM working_contexts WHERE context_id=?", (context_id,)).fetchone()
+        if row is None: raise KeyError(context_id)
+        return dict(row)
+
+    def update_working_context_status(self, context_id: str, status: str) -> dict[str, Any]:
+        from datetime import datetime, timezone
+        with self._lock, self._connection:
+            cursor = self._connection.execute("UPDATE working_contexts SET status=?,updated_at=? WHERE context_id=?",
+                (status, datetime.now(timezone.utc).isoformat(), context_id))
+            if cursor.rowcount != 1: raise KeyError(context_id)
+            row = self._connection.execute("SELECT * FROM working_contexts WHERE context_id=?", (context_id,)).fetchone()
+        return dict(row)
+
+    def create_working_item(self, item_id: str, context_id: str, item_type: str, content: str,
+                            source: str, memory_id: str | None, priority: float,
+                            metadata: dict[str, Any]) -> dict[str, Any]:
+        from datetime import datetime, timezone
+        now = datetime.now(timezone.utc).isoformat()
+        with self._lock, self._connection:
+            context = self._connection.execute("SELECT * FROM working_contexts WHERE context_id=?", (context_id,)).fetchone()
+            if context is None: raise KeyError(context_id)
+            if context["status"] != "active": raise ValueError("Контекст не активен")
+            count = self._connection.execute("SELECT COUNT(*) FROM working_items WHERE context_id=? AND status='active'", (context_id,)).fetchone()[0]
+            if count >= context["capacity"]: raise ValueError(f"Рабочая память заполнена: {count}/{context['capacity']}. Удали или освободи элемент перед добавлением.")
+            position = self._connection.execute("SELECT COALESCE(MAX(position),0)+1 FROM working_items WHERE context_id=?", (context_id,)).fetchone()[0]
+            self._connection.execute(
+                """INSERT INTO working_items(item_id,context_id,item_type,content,source,memory_id,priority,focused,status,position,created_at,updated_at,metadata_json)
+                   VALUES(?,?,?,?,?,?,?,0,'active',?,?,?,?)""",
+                (item_id, context_id, item_type, content, source, memory_id, float(priority), position, now, now,
+                 json.dumps(metadata, ensure_ascii=False, sort_keys=True)),
+            )
+            self._connection.execute("UPDATE working_contexts SET updated_at=? WHERE context_id=?", (now, context_id))
+            row = self._connection.execute("SELECT * FROM working_items WHERE item_id=?", (item_id,)).fetchone()
+        return self._working_item_from_row(row)
+
+    def list_working_items(self, context_id: str, status: str | None = None) -> list[dict[str, Any]]:
+        self.get_working_context(context_id)
+        query = "SELECT * FROM working_items WHERE context_id=?"; params: tuple[Any, ...] = (context_id,)
+        if status:
+            query += " AND status=?"; params += (status,)
+        query += " ORDER BY focused DESC, priority DESC, position ASC"
+        with self._lock:
+            return [self._working_item_from_row(row) for row in self._connection.execute(query, params).fetchall()]
+
+    def get_working_item(self, item_id: str) -> dict[str, Any]:
+        with self._lock:
+            row = self._connection.execute("SELECT * FROM working_items WHERE item_id=?", (item_id,)).fetchone()
+        if row is None: raise KeyError(item_id)
+        return self._working_item_from_row(row)
+
+    def focus_working_item(self, item_id: str) -> dict[str, Any]:
+        from datetime import datetime, timezone
+        now = datetime.now(timezone.utc).isoformat()
+        with self._lock, self._connection:
+            row = self._connection.execute("SELECT * FROM working_items WHERE item_id=?", (item_id,)).fetchone()
+            if row is None: raise KeyError(item_id)
+            context = self._connection.execute("SELECT status FROM working_contexts WHERE context_id=?", (row["context_id"],)).fetchone()
+            if row["status"] != "active" or context["status"] != "active":
+                raise ValueError("Фокус можно установить только на элемент активного контекста")
+            self._connection.execute("UPDATE working_items SET focused=0,updated_at=? WHERE context_id=?", (now, row["context_id"]))
+            self._connection.execute("UPDATE working_items SET focused=1,updated_at=? WHERE item_id=?", (now, item_id))
+            result = self._connection.execute("SELECT * FROM working_items WHERE item_id=?", (item_id,)).fetchone()
+        return self._working_item_from_row(result)
+
+    def update_working_item_priority(self, item_id: str, priority: float) -> dict[str, Any]:
+        from datetime import datetime, timezone
+        with self._lock, self._connection:
+            cursor = self._connection.execute("UPDATE working_items SET priority=?,updated_at=? WHERE item_id=? AND status='active'",
+                (float(priority), datetime.now(timezone.utc).isoformat(), item_id))
+            if cursor.rowcount != 1:
+                if self._connection.execute("SELECT 1 FROM working_items WHERE item_id=?", (item_id,)).fetchone() is None: raise KeyError(item_id)
+                raise ValueError("Нельзя менять приоритет удалённого элемента")
+            row = self._connection.execute("SELECT * FROM working_items WHERE item_id=?", (item_id,)).fetchone()
+        return self._working_item_from_row(row)
+
+    def remove_working_item(self, item_id: str) -> dict[str, Any]:
+        from datetime import datetime, timezone
+        with self._lock, self._connection:
+            cursor = self._connection.execute("UPDATE working_items SET status='removed',focused=0,updated_at=? WHERE item_id=? AND status='active'",
+                (datetime.now(timezone.utc).isoformat(), item_id))
+            if cursor.rowcount != 1:
+                if self._connection.execute("SELECT 1 FROM working_items WHERE item_id=?", (item_id,)).fetchone() is None: raise KeyError(item_id)
+                raise ValueError("Элемент уже освобождён")
+            row = self._connection.execute("SELECT * FROM working_items WHERE item_id=?", (item_id,)).fetchone()
+        return self._working_item_from_row(row)
+
+    def create_working_route(self, route_id: str, item_id: str, destination_component_id: str,
+                             rationale: str, event_id: str) -> dict[str, Any]:
+        from datetime import datetime, timezone
+        now = datetime.now(timezone.utc).isoformat()
+        with self._lock, self._connection:
+            self._connection.execute(
+                "INSERT INTO working_routes(route_id,item_id,destination_component_id,rationale,event_id,status,created_at) VALUES(?,?,?,?,?,'emitted',?)",
+                (route_id, item_id, destination_component_id, rationale, event_id, now),
+            )
+            row = self._connection.execute("SELECT * FROM working_routes WHERE route_id=?", (route_id,)).fetchone()
+        return dict(row)
+
+    def working_routes(self, item_id: str | None = None) -> list[dict[str, Any]]:
+        query = "SELECT * FROM working_routes"; params: tuple[Any, ...] = ()
+        if item_id: query += " WHERE item_id=?"; params = (item_id,)
+        query += " ORDER BY created_at DESC"
+        with self._lock:
+            return [dict(row) for row in self._connection.execute(query, params).fetchall()]
+
+    def close(self) -> None:
+        with self._lock:
+            self._connection.close()

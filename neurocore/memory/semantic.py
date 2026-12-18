@@ -1,0 +1,193 @@
+"""Local semantic memory indexing and retrieval.
+
+Embeddings are generated only by a real configured model. SQLite remains the
+source of truth for memory records; vectors live in a separate index table.
+"""
+from __future__ import annotations
+
+import hashlib
+import math
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Iterable, Protocol, Sequence
+
+from neurocore.core.events import EventBus, SystemEvent
+from neurocore.memory.models import MemoryItem
+from neurocore.storage.sqlite_store import SQLiteStore
+
+
+DEFAULT_EMBEDDING_MODEL = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+
+
+class EmbeddingProvider(Protocol):
+    model_name: str
+
+    def embed_documents(self, texts: Sequence[str]) -> list[list[float]]: ...
+    def embed_query(self, text: str) -> list[float]: ...
+
+
+class FastEmbedProvider:
+    """Lazy FastEmbed adapter. Import/model download happen on first use."""
+
+    def __init__(self, model_name: str = DEFAULT_EMBEDDING_MODEL,
+                 cache_dir: Path | None = None, threads: int | None = None) -> None:
+        self.model_name = model_name
+        self.cache_dir = Path(cache_dir) if cache_dir else None
+        self.threads = threads
+        self._model = None
+
+    @property
+    def is_loaded(self) -> bool:
+        return self._model is not None
+
+    def _load(self):
+        if self._model is not None:
+            return self._model
+        try:
+            from fastembed import TextEmbedding
+        except ImportError as exc:
+            raise RuntimeError(
+                "Для семантической памяти не установлен FastEmbed. "
+                "Выполни: python -m pip install -e \".[embeddings]\""
+            ) from exc
+        kwargs = {"model_name": self.model_name}
+        if self.cache_dir is not None:
+            self.cache_dir.mkdir(parents=True, exist_ok=True)
+            kwargs["cache_dir"] = str(self.cache_dir)
+        if self.threads is not None:
+            kwargs["threads"] = self.threads
+        try:
+            self._model = TextEmbedding(**kwargs)
+        except Exception as exc:
+            raise RuntimeError(
+                f"Не удалось загрузить embedding-модель '{self.model_name}': {exc}"
+            ) from exc
+        return self._model
+
+    @staticmethod
+    def _normalize(vector: Iterable[float]) -> list[float]:
+        values = [float(value) for value in vector]
+        if not values or not all(math.isfinite(value) for value in values):
+            raise ValueError("Embedding model returned an empty or non-finite vector")
+        norm = math.sqrt(sum(value * value for value in values))
+        if norm <= 0.0:
+            raise ValueError("Embedding model returned a zero vector")
+        return [value / norm for value in values]
+
+    def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
+        if not texts:
+            return []
+        model = self._load()
+        vectors = list(model.embed(list(texts)))
+        if len(vectors) != len(texts):
+            raise RuntimeError("Embedding model returned an unexpected number of vectors")
+        return [self._normalize(vector) for vector in vectors]
+
+    def embed_query(self, text: str) -> list[float]:
+        model = self._load()
+        vectors = list(model.embed([text]))
+        if len(vectors) != 1:
+            raise RuntimeError("Embedding model returned an unexpected query vector count")
+        return self._normalize(vectors[0])
+
+
+@dataclass(frozen=True, slots=True)
+class SemanticSearchResult:
+    memory: MemoryItem
+    score: float
+
+
+class SemanticMemoryService:
+    COMPONENT_ID = "memory.semantic_memory_service"
+
+    def __init__(self, store: SQLiteStore, event_bus: EventBus,
+                 provider: EmbeddingProvider | None = None) -> None:
+        self.store = store
+        self.event_bus = event_bus
+        cache_dir = store.database_path.parent / "embedding_models"
+        self.provider = provider or FastEmbedProvider(cache_dir=cache_dir, threads=4)
+
+    @staticmethod
+    def _embedding_text(memory: MemoryItem) -> str:
+        parts = [memory.content]
+        if memory.tags:
+            parts.append("Теги: " + ", ".join(memory.tags))
+        parts.append("Тип записи: " + ("эпизодическая" if memory.memory_type == "episodic" else "семантическая"))
+        return "\n".join(parts)
+
+    @classmethod
+    def _content_hash(cls, memory: MemoryItem) -> str:
+        payload = cls._embedding_text(memory).encode("utf-8")
+        return hashlib.sha256(payload).hexdigest()
+
+    def status(self) -> dict[str, int | str | bool]:
+        memories = self.store.list_memories(limit=1000000)
+        indexed = self.store.count_embeddings(self.provider.model_name)
+        current_hashes = {item.memory_id: self._content_hash(item) for item in memories}
+        current = self.store.count_current_embeddings(self.provider.model_name, current_hashes)
+        return {
+            "model_name": self.provider.model_name,
+            "active_memories": len(memories),
+            "indexed_vectors": indexed,
+            "current_vectors": current,
+            "pending_vectors": len(memories) - current,
+            "model_loaded": bool(getattr(self.provider, "is_loaded", False)),
+        }
+
+    def index_pending(self, batch_size: int = 32) -> int:
+        if batch_size < 1:
+            raise ValueError("batch_size must be positive")
+        memories = self.store.list_memories(limit=1000000)
+        pending = [item for item in memories
+                   if not self.store.has_current_embedding(
+                       item.memory_id, self.provider.model_name, self._content_hash(item))]
+        indexed = 0
+        for offset in range(0, len(pending), batch_size):
+            batch = pending[offset:offset + batch_size]
+            vectors = self.provider.embed_documents([self._embedding_text(item) for item in batch])
+            if len(vectors) != len(batch):
+                raise RuntimeError("Embedding provider returned an unexpected batch size")
+            for memory, vector in zip(batch, vectors):
+                self.store.save_embedding(
+                    memory.memory_id, self.provider.model_name,
+                    self._content_hash(memory), vector,
+                )
+                indexed += 1
+        if indexed:
+            self.event_bus.publish(SystemEvent.create(
+                "memory.semantic_index_updated", self.COMPONENT_ID,
+                "Семантический индекс обновлён", {
+                    "model": self.provider.model_name, "indexed_count": indexed,
+                },
+            ))
+        return indexed
+
+    def search(self, query: str, limit: int = 20, min_score: float | None = None,
+               update_index: bool = True) -> list[SemanticSearchResult]:
+        query = query.strip()
+        if not query:
+            return []
+        if limit < 1:
+            raise ValueError("limit must be positive")
+        if min_score is not None and not -1.0 <= min_score <= 1.0:
+            raise ValueError("min_score must be between -1 and 1")
+        active_items = self.store.list_memories(limit=1000000)
+        if not active_items:
+            return []
+        if update_index:
+            self.index_pending()
+        query_vector = self.provider.embed_query(query)
+        active = {item.memory_id: item for item in active_items}
+        results: list[SemanticSearchResult] = []
+        for row in self.store.list_embeddings(self.provider.model_name):
+            memory = active.get(row["memory_id"])
+            if memory is None or self._content_hash(memory) != row["content_hash"]:
+                continue
+            vector = row["vector"]
+            if len(vector) != len(query_vector):
+                continue
+            score = sum(left * right for left, right in zip(query_vector, vector))
+            if min_score is None or score >= min_score:
+                results.append(SemanticSearchResult(memory, score))
+        results.sort(key=lambda item: (-item.score, item.memory.created_at, item.memory.memory_id))
+        return results[:limit]

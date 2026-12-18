@@ -1,0 +1,133 @@
+"""Application-independent runtime and initial real component topology."""
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from neurocore.core.components import ComponentDescriptor, ComponentRegistry
+from neurocore.core.events import EventBus, SystemEvent
+from neurocore.core.graph import GraphService
+from neurocore.storage.sqlite_store import SQLiteStore
+from neurocore.memory.service import MemoryService
+from neurocore.memory.graph import MemoryGraphService
+from neurocore.knowledge_service import KnowledgeService
+from neurocore.knowledge_graph import ConceptGraphService
+from neurocore.memory.semantic import SemanticMemoryService
+from neurocore.consolidation import ConsolidationService
+from neurocore.working_memory import WorkingMemoryService
+
+
+class NeuroCore:
+    """Owns core services. UI is an observer and is not required for operation."""
+
+    COMPONENTS = (
+        ComponentDescriptor(
+            component_id="core.event_bus", name="Event Bus", area="Core Runtime",
+            component_type="service", description="Dispatches factual runtime events to subscribers.",
+        ),
+        ComponentDescriptor(
+            component_id="core.component_registry", name="Component Registry", area="Core Runtime",
+            component_type="service", description="Registers real runtime components and declared dependencies.",
+            dependencies=("core.event_bus",),
+        ),
+        ComponentDescriptor(
+            component_id="storage.sqlite_store", name="SQLite Store", area="Persistence",
+            component_type="storage", description="Persists component topology and runtime event history.",
+        ),
+        ComponentDescriptor(
+            component_id="core.graph_service", name="Graph Service", area="Graph Model",
+            component_type="service", description="Projects registered components and dependencies into a graph.",
+            dependencies=("core.component_registry", "storage.sqlite_store"),
+        ),
+        ComponentDescriptor(
+            component_id="core.runtime", name="NEUROCORE Runtime", area="Core Runtime",
+            component_type="runtime", description="Composes services and owns the application lifecycle.",
+            dependencies=("core.event_bus", "core.component_registry", "storage.sqlite_store", "core.graph_service"),
+        ),
+        ComponentDescriptor(
+            component_id="memory.memory_service", name="Memory Service", area="Memory System",
+            component_type="service", description="Creates, retrieves and searches persisted memory records.",
+            dependencies=("storage.sqlite_store", "core.event_bus"),
+        ),
+        ComponentDescriptor(
+            component_id="memory.memory_graph_service", name="Memory Graph Service", area="Memory System",
+            component_type="service", description="Projects persisted memories and explicit associations into a separate graph.",
+            dependencies=("memory.memory_service",),
+        ),
+        ComponentDescriptor(
+            component_id="knowledge.concept_service", name="Concept Service", area="Knowledge Model",
+            component_type="service", description="Normalizes explicitly registered concepts and stores provenance-aware typed relations.",
+            dependencies=("storage.sqlite_store", "core.event_bus", "memory.memory_service"),
+        ),
+        ComponentDescriptor(
+            component_id="knowledge.concept_graph_service", name="Concept Graph Service", area="Knowledge Model",
+            component_type="service", description="Projects persisted concepts and explicit typed relations into a separate knowledge graph.",
+            dependencies=("knowledge.concept_service",),
+        ),
+        ComponentDescriptor(
+            component_id="memory.embedding_provider", name="Local Embedding Provider", area="Semantic Memory",
+            component_type="service", description="Generates real local text embeddings through FastEmbed; model loading is lazy.",
+        ),
+        ComponentDescriptor(
+            component_id="memory.vector_index", name="SQLite Vector Index", area="Semantic Memory",
+            component_type="storage", description="Stores model-specific vectors separately from source memory records.",
+            dependencies=("storage.sqlite_store",),
+        ),
+        ComponentDescriptor(
+            component_id="memory.semantic_memory_service", name="Semantic Memory Service", area="Semantic Memory",
+            component_type="service", description="Indexes active memories and retrieves them by vector similarity.",
+            dependencies=("memory.memory_service", "memory.embedding_provider", "memory.vector_index"),
+        ),
+        ComponentDescriptor(
+            component_id="knowledge.consolidation_service", name="Knowledge Consolidation Service", area="Knowledge Model",
+            component_type="service", description="Extracts verbatim knowledge candidates from semantic memories and manages human review with source provenance.",
+            dependencies=("memory.memory_service", "knowledge.concept_service", "storage.sqlite_store", "core.event_bus"),
+        ),
+        ComponentDescriptor(
+            component_id="working_memory.service", name="Working Memory Service", area="Working Memory",
+            component_type="service", description="Maintains bounded task contexts, active focus, temporary items and explicit routing events.",
+            dependencies=("storage.sqlite_store", "core.event_bus", "core.component_registry", "memory.memory_service"),
+        ),
+    )
+
+    def __init__(self, data_dir: Path) -> None:
+        self.data_dir = Path(data_dir)
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        self.event_bus = EventBus()
+        self.registry = ComponentRegistry()
+        self.store = SQLiteStore(self.data_dir / "neurocore.sqlite3")
+        self.graph = GraphService(self.registry, self.store)
+        self.memory = MemoryService(self.store, self.event_bus)
+        self.memory_graph = MemoryGraphService(self.memory)
+        self.knowledge = KnowledgeService(self.store, self.event_bus)
+        self.knowledge_graph = ConceptGraphService(self.knowledge)
+        self.semantic_memory = SemanticMemoryService(self.store, self.event_bus)
+        self.consolidation = ConsolidationService(self.store, self.event_bus)
+        self.working_memory = WorkingMemoryService(self.store, self.event_bus, self.memory, self.registry)
+        self.event_bus.subscribe(self.store.save_event)
+        self._register_initial_components()
+        self.registry.validate_dependencies()
+        self.emit("runtime.started", "core.runtime", "NEUROCORE runtime started")
+
+    def _register_initial_components(self) -> None:
+        for descriptor in self.COMPONENTS:
+            self.registry.register(descriptor)
+            self.store.save_component(descriptor)
+        for descriptor in self.COMPONENTS:
+            for dependency in descriptor.dependencies:
+                self.store.save_connection(descriptor.component_id, dependency, "depends_on")
+
+    def emit(self, event_type: str, source_id: str, message: str,
+             data: dict[str, Any] | None = None) -> SystemEvent:
+        event = SystemEvent.create(event_type, source_id, message, data)
+        self.event_bus.publish(event)
+        return event
+
+    def record_selection(self, component_id: str) -> None:
+        component = self.registry.get(component_id)
+        self.emit("component.selected", component_id,
+                  f"Selected component: {component.name}", {"area": component.area})
+
+    def close(self) -> None:
+        self.emit("runtime.stopped", "core.runtime", "NEUROCORE runtime stopped")
+        self.store.close()

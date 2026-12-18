@@ -1,0 +1,11 @@
+PySide6>=6.7
+vispy>=0.14.2
+numpy>=1.26
+
+[embeddings]
+
+[embeddings:python_version < "3.11"]
+fastembed<0.10,>=0.9.1
+
+[embeddings:python_version >= "3.11"]
+fastembed>=0.10.0

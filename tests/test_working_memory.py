@@ -1,0 +1,117 @@
+"""Working-memory tests use isolated SQLite databases and real runtime services."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+from neurocore.core.runtime import NeuroCore
+
+
+class WorkingMemoryTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp_dir = TemporaryDirectory()
+        self.data_dir = Path(self.temp_dir.name)
+        self.runtime = NeuroCore(self.data_dir)
+        self.context = self.runtime.working_memory.create_context("Тестовая задача", "test:unit", capacity=2)
+
+    def tearDown(self) -> None:
+        self.runtime.close()
+        self.temp_dir.cleanup()
+
+    def test_context_is_persisted_and_capacity_is_enforced(self) -> None:
+        first = self.runtime.working_memory.add_text(self.context.context_id, "Первый элемент", "test:user")
+        second = self.runtime.working_memory.add_text(self.context.context_id, "Второй элемент", "test:user")
+        self.assertEqual(len(self.runtime.working_memory.list_items(self.context.context_id, "active")), 2)
+        with self.assertRaisesRegex(ValueError, "Рабочая память заполнена"):
+            self.runtime.working_memory.add_text(self.context.context_id, "Третий элемент", "test:user")
+        self.assertNotEqual(first.item_id, second.item_id)
+
+    def test_focus_is_unique_within_context(self) -> None:
+        first = self.runtime.working_memory.add_text(self.context.context_id, "Фокус A", "test")
+        second = self.runtime.working_memory.add_text(self.context.context_id, "Фокус B", "test")
+        self.runtime.working_memory.focus(first.item_id)
+        self.assertTrue(self.runtime.working_memory.store.get_working_item(first.item_id)["focused"])
+        self.runtime.working_memory.focus(second.item_id)
+        self.assertFalse(self.runtime.working_memory.store.get_working_item(first.item_id)["focused"])
+        self.assertTrue(self.runtime.working_memory.store.get_working_item(second.item_id)["focused"])
+
+    def test_memory_reference_keeps_provenance_without_changing_long_term_memory(self) -> None:
+        memory = self.runtime.memory.create("episodic", "Реальное сохранённое событие", "test:source")
+        reference = self.runtime.working_memory.add_memory_reference(self.context.context_id, memory.memory_id)
+        self.assertEqual(reference.item_type, "memory_reference")
+        self.assertEqual(reference.memory_id, memory.memory_id)
+        self.assertEqual(reference.content, memory.content)
+        self.assertEqual(self.runtime.memory.get(memory.memory_id).content, "Реальное сохранённое событие")
+
+    def test_removed_item_releases_capacity_but_is_not_deleted(self) -> None:
+        item = self.runtime.working_memory.add_text(self.context.context_id, "Освобождаемый элемент", "test")
+        self.runtime.working_memory.remove_item(item.item_id)
+        self.assertEqual(self.runtime.working_memory.store.get_working_item(item.item_id)["status"], "removed")
+        replacement = self.runtime.working_memory.add_text(self.context.context_id, "Новый элемент", "test")
+        self.assertIsNotNone(self.runtime.working_memory.store.get_working_item(replacement.item_id))
+
+    def test_paused_or_closed_context_rejects_new_items(self) -> None:
+        self.runtime.working_memory.set_context_status(self.context.context_id, "paused")
+        with self.assertRaisesRegex(ValueError, "не активен"):
+            self.runtime.working_memory.add_text(self.context.context_id, "Не добавится", "test")
+        self.runtime.working_memory.set_context_status(self.context.context_id, "closed")
+        with self.assertRaisesRegex(ValueError, "не активен"):
+            self.runtime.working_memory.add_text(self.context.context_id, "Тоже не добавится", "test")
+
+    def test_routing_records_and_publishes_real_event_to_registered_component(self) -> None:
+        item = self.runtime.working_memory.add_text(self.context.context_id, "Материал для подсистемы", "test")
+        route = self.runtime.working_memory.route_item(
+            item.item_id, "knowledge.concept_service", "Текст относится к структуре знаний"
+        )
+        self.assertEqual(route["destination_component_id"], "knowledge.concept_service")
+        self.assertEqual(route["status"], "emitted")
+        event = next(e for e in self.runtime.store.recent_events(100)
+                     if e["event_id"] == route["event_id"])
+        self.assertEqual(event["event_type"], "working_memory.route_requested")
+        self.assertEqual(event["data"]["item_id"], item.item_id)
+
+    def test_closed_context_cannot_be_reactivated(self) -> None:
+        self.runtime.working_memory.set_context_status(self.context.context_id, "closed")
+        with self.assertRaisesRegex(ValueError, "нельзя повторно активировать"):
+            self.runtime.working_memory.set_context_status(self.context.context_id, "active")
+
+    def test_invalid_priority_and_capacity_are_rejected(self) -> None:
+        with self.assertRaises(ValueError):
+            self.runtime.working_memory.create_context("Неверная вместимость", "test", capacity=0)
+        with self.assertRaises(ValueError):
+            self.runtime.working_memory.add_text(self.context.context_id, "Текст", "test", priority=1.5)
+
+    def test_unknown_destination_and_empty_rationale_are_rejected(self) -> None:
+        item = self.runtime.working_memory.add_text(self.context.context_id, "Маршрутизация", "test")
+        with self.assertRaises(KeyError):
+            self.runtime.working_memory.route_item(item.item_id, "imaginary.component", "Основание")
+        with self.assertRaises(ValueError):
+            self.runtime.working_memory.route_item(item.item_id, "knowledge.concept_service", " ")
+
+    def test_working_context_and_items_survive_restart(self) -> None:
+        item = self.runtime.working_memory.add_text(self.context.context_id, "Сохраняемый рабочий элемент", "test")
+        self.runtime.close()
+        self.runtime = NeuroCore(self.data_dir)
+        context = self.runtime.working_memory.get_context(self.context.context_id)
+        loaded = self.runtime.working_memory.list_items(context.context_id, "active")
+        self.assertEqual(context.name, "Тестовая задача")
+        self.assertEqual([x.item_id for x in loaded], [item.item_id])
+        self.assertEqual(loaded[0].content, "Сохраняемый рабочий элемент")
+
+    def test_schema_six_database_gets_working_memory_tables_without_losing_memory(self) -> None:
+        memory = self.runtime.memory.create("semantic", "Существующая долговременная запись", "test")
+        self.runtime.store._connection.execute("UPDATE metadata SET value='6' WHERE key='schema_version'")
+        self.runtime.store._connection.commit()
+        self.runtime.store._connection.execute("DROP TABLE working_routes")
+        self.runtime.store._connection.execute("DROP TABLE working_items")
+        self.runtime.store._connection.execute("DROP TABLE working_contexts")
+        self.runtime.store._connection.commit()
+        self.runtime.close()
+        self.runtime = NeuroCore(self.data_dir)
+        self.assertEqual(self.runtime.memory.get(memory.memory_id).content, "Существующая долговременная запись")
+        self.assertEqual(self.runtime.store._connection.execute(
+            "SELECT value FROM metadata WHERE key='schema_version'").fetchone()[0], "7")
+        self.assertEqual(self.runtime.working_memory.list_contexts(), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

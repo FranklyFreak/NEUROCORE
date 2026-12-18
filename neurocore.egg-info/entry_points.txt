@@ -1,0 +1,2 @@
+[console_scripts]
+neurocore = neurocore.__main__:main

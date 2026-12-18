@@ -1,0 +1,4 @@
+PySide6>=6.7
+vispy>=0.14.2
+numpy>=1.26
+fastembed>=0.10.0
