@@ -65,11 +65,13 @@ class EventBus:
                 self._handlers.remove(handler)
 
     def publish(self, event: SystemEvent) -> tuple[EventHandlerFailure, ...]:
-        """Dispatch to every subscriber and report failures without aborting delivery.
+        """Dispatch synchronously and return every subscriber failure.
 
-        This isolates subscribers; it does not provide durable delivery or
-        exactly-once semantics. Callers that need retry guarantees must use a
-        transactional delivery mechanism.
+        An empty tuple means every current handler returned normally. It does
+        not mean a downstream subsystem processed the event or acknowledged
+        it. Callers performing stateful request operations must inspect this
+        result and record their own failed/pending state. The bus itself does
+        not provide durable delivery, retries or exactly-once semantics.
         """
         with self._lock:
             handlers = tuple(self._handlers)
