@@ -15,6 +15,7 @@ from neurocore.knowledge_graph import ConceptGraphService
 from neurocore.memory.semantic import SemanticMemoryService
 from neurocore.consolidation import ConsolidationService
 from neurocore.working_memory import WorkingMemoryService
+from neurocore.tasks import TaskService
 
 
 class NeuroCore:
@@ -84,6 +85,11 @@ class NeuroCore:
             dependencies=("memory.memory_service", "knowledge.concept_service", "storage.sqlite_store", "core.event_bus"),
         ),
         ComponentDescriptor(
+            component_id="tasks.task_service", name="Task Service", area="Task Management",
+            component_type="service", description="Persists explicit tasks, lifecycle transitions and interruption history.",
+            dependencies=("storage.sqlite_store", "core.event_bus"),
+        ),
+        ComponentDescriptor(
             component_id="working_memory.service", name="Working Memory Service", area="Working Memory",
             component_type="service", description="Maintains bounded task contexts, active focus, temporary items and explicit routing events.",
             dependencies=("storage.sqlite_store", "core.event_bus", "core.component_registry", "memory.memory_service"),
@@ -105,6 +111,7 @@ class NeuroCore:
             self.store, self.event_bus, model_name=embedding_model
         )
         self.consolidation = ConsolidationService(self.store, self.event_bus)
+        self.tasks = TaskService(self.store, self.event_bus)
         self.working_memory = WorkingMemoryService(self.store, self.event_bus, self.memory, self.registry)
         self.event_bus.subscribe(self.store.save_event)
         self._register_initial_components()
