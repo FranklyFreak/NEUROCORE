@@ -223,6 +223,11 @@ class GoalServiceTests(unittest.TestCase):
         self.runtime.tasks.activate(task.task_id)
         self.runtime.tasks.interrupt(task.task_id, "Pause for later", "test:user")
         before_history = self.runtime.tasks.interruptions(task.task_id)
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "provenance is required"):
+            self.runtime.store._connection.execute(
+                "UPDATE tasks SET goal_id=? WHERE task_id=?", (goal.goal_id, task.task_id)
+            )
+        self.runtime.store._connection.rollback()
         active_task = self.runtime.tasks.create_task("Active linked task", "test:user")
         self.runtime.tasks.activate(active_task.task_id)
         active_assigned = self.runtime.tasks.assign_goal(
