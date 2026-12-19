@@ -471,6 +471,33 @@ class MigrationTests(unittest.TestCase):
             finally:
                 backup.close()
 
+    def test_schema11_to12_is_blocked_when_step_backup_fails(self):
+        from unittest.mock import patch
+        with TemporaryDirectory() as temp:
+            data_dir = Path(temp)
+            path, _task_id = self._create_schema11_database_with_task(data_dir)
+            with (
+                patch.object(SQLiteStore, "SCHEMA_VERSION", 12),
+                patch.object(SQLiteStore, "_create_migration_backup",
+                             side_effect=RuntimeError("schema 11 backup verification failed")),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "schema 11 backup verification failed"):
+                    SQLiteStore(path)
+            check = sqlite3.connect(path)
+            try:
+                self.assertEqual(
+                    check.execute("SELECT value FROM metadata WHERE key='schema_version'").fetchone()[0],
+                    "11",
+                )
+                self.assertIsNone(check.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='goals'"
+                ).fetchone())
+                self.assertNotIn(
+                    "goal_id", {row[1] for row in check.execute("PRAGMA table_info(tasks)")}
+                )
+            finally:
+                check.close()
+
     def test_database_from_newer_schema_is_rejected_without_modification(self):
         with TemporaryDirectory() as temp:
             path = Path(temp) / "neurocore.sqlite3"
