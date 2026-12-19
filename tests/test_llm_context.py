@@ -1,0 +1,126 @@
+"""The context builder is read-only and uses only actual Runtime records."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from uuid import uuid4
+
+from neurocore.core.runtime import NeuroCore
+from neurocore.llm.context import CognitiveContextBuilder
+from neurocore.llm.contracts import LLMResponse
+from neurocore.llm.service import LLMService
+
+
+class RecordingProvider:
+    def __init__(self):
+        self.request = None
+
+    def generate(self, request):
+        self.request = request
+        return LLMResponse(
+            request_id=request.request_id, text="Ответ без записи в память",
+            provider="test-provider", model="test-model",
+            created_at="2026-12-19T00:00:00+00:00", duration_ms=1,
+        )
+
+    def health(self):
+        from neurocore.llm.contracts import ProviderHealth
+        return ProviderHealth(True, "test-provider", "test-model", "test only")
+
+    def cancel(self, request_id):
+        return None
+
+
+class CognitiveContextBuilderTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = TemporaryDirectory()
+        self.data_dir = Path(self.temp.name)
+        self.runtime = NeuroCore(self.data_dir)
+
+    def tearDown(self):
+        self.runtime.close()
+        self.temp.cleanup()
+
+    def test_snapshot_contains_only_real_current_context_items_and_retrieval(self):
+        memory = self.runtime.memory.create(
+            "episodic", "Реальное воспоминание о важном событии", "test:context",
+        )
+        other = self.runtime.memory.create(
+            "semantic", "Связанное понятие для retrieval", "test:context",
+        )
+        self.runtime.memory.associate(
+            memory.memory_id, other.memory_id, "related_to",
+            "Реальная связь в базе", "test:context",
+        )
+        goal = self.runtime.goals.create_goal("Реальная цель", "test:context")
+        self.runtime.goals.activate(goal.goal_id, "test:context", "Запуск", str(uuid4()))
+        task = self.runtime.tasks.create_task("Реальная задача", "test:context")
+        self.runtime.tasks.assign_goal(task.task_id, goal.goal_id, "test:context")
+        self.runtime.tasks.activate(task.task_id)
+        context = self.runtime.working_memory.create_context(
+            "Реальный контекст", "test:context", capacity=4,
+        )
+        self.runtime.tasks.attach_context(task.task_id, context.context_id)
+        active = self.runtime.working_memory.add_text(
+            context.context_id, "Реальный активный элемент", "test:context",
+        )
+        removed = self.runtime.working_memory.add_text(
+            context.context_id, "Элемент, который будет удалён", "test:context",
+        )
+        self.runtime.working_memory.remove_item(removed.item_id)
+        self.runtime.working_memory.select_current_context(context.context_id, "user:test")
+
+        builder = CognitiveContextBuilder(self.runtime)
+        snapshot = builder.build("важном событии")
+        data = snapshot.to_dict()
+        self.assertEqual(data["current_context"]["context_id"], context.context_id)
+        self.assertEqual([item["item_id"] for item in data["working_items"]], [active.item_id])
+        self.assertEqual(data["task"]["task_id"], task.task_id)
+        self.assertEqual(data["goal"]["goal_id"], goal.goal_id)
+        self.assertIn(memory.memory_id, [item["memory_id"] for item in data["retrieved_memories"]])
+        self.assertIn(other.memory_id, [item["target_id"] for item in data["associations"]]
+                      + [item["source_id"] for item in data["associations"]])
+
+    def test_no_current_context_produces_no_synthetic_working_items(self):
+        self.runtime.memory.create("semantic", "Реальная память без контекста", "test:empty")
+        snapshot = CognitiveContextBuilder(self.runtime).build("Реальная память")
+        self.assertIsNone(snapshot.current_context)
+        self.assertEqual(snapshot.working_items, ())
+        self.assertEqual(snapshot.task, None)
+        self.assertEqual(snapshot.goal, None)
+
+    def test_llm_service_returns_text_without_writing_cognitive_state(self):
+        memory = self.runtime.memory.create("episodic", "Факт для read-only контекста", "test:llm")
+        context = self.runtime.working_memory.create_context("LLM context", "test:llm", capacity=2)
+        item = self.runtime.working_memory.add_text(context.context_id, "Активный факт", "test:llm")
+        self.runtime.working_memory.select_current_context(context.context_id, "user:test")
+        provider = RecordingProvider()
+        service = LLMService(
+            provider, CognitiveContextBuilder(self.runtime),
+            system_prompt="Ты пассивный помощник. Не выполняй действия.",
+        )
+        before = {
+            "memories": self.runtime.store._connection.execute("SELECT COUNT(*) FROM memories").fetchone()[0],
+            "links": self.runtime.store._connection.execute("SELECT COUNT(*) FROM memory_links").fetchone()[0],
+            "items": self.runtime.store._connection.execute("SELECT COUNT(*) FROM working_items").fetchone()[0],
+            "goals": self.runtime.store._connection.execute("SELECT COUNT(*) FROM goals").fetchone()[0],
+            "tasks": self.runtime.store._connection.execute("SELECT COUNT(*) FROM tasks").fetchone()[0],
+            "usage": self.runtime.store._connection.execute("SELECT COUNT(*) FROM association_usage_events").fetchone()[0],
+        }
+        response = service.generate("Суммируй текущий контекст")
+        after = {
+            "memories": self.runtime.store._connection.execute("SELECT COUNT(*) FROM memories").fetchone()[0],
+            "links": self.runtime.store._connection.execute("SELECT COUNT(*) FROM memory_links").fetchone()[0],
+            "items": self.runtime.store._connection.execute("SELECT COUNT(*) FROM working_items").fetchone()[0],
+            "goals": self.runtime.store._connection.execute("SELECT COUNT(*) FROM goals").fetchone()[0],
+            "tasks": self.runtime.store._connection.execute("SELECT COUNT(*) FROM tasks").fetchone()[0],
+            "usage": self.runtime.store._connection.execute("SELECT COUNT(*) FROM association_usage_events").fetchone()[0],
+        }
+        self.assertEqual(response.text, "Ответ без записи в память")
+        self.assertEqual(before, after)
+        self.assertEqual(provider.request.context_snapshot["current_context"]["context_id"], context.context_id)
+        self.assertEqual(provider.request.context_snapshot["working_items"][0]["item_id"], item.item_id)
+        self.assertEqual(provider.request.context_snapshot["retrieved_memories"][0]["memory_id"], memory.memory_id)
+
+
+if __name__ == "__main__":
+    unittest.main()
