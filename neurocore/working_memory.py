@@ -38,12 +38,12 @@ class WorkingItem:
     memory_id: str | None
     priority: float
     focused: bool
-    focus_source: str | None
     status: str
     position: int
     created_at: str
     updated_at: str
     metadata: dict[str, Any]
+    focus_source: str | None = None
 
 
 class WorkingMemoryService:
