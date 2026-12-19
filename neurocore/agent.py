@@ -197,10 +197,30 @@ class AgentController:
             return
         allowed, required = schemas[action_type]
         self._only_keys(args, allowed, required)
+        required_strings = {
+            "goal.create": {"title"},
+            "task.create": {"title"},
+            "working_memory.add_text": {"context_id", "content"},
+            "working_memory.select_context": {"context_id"},
+            "working_memory.set_priority": {"item_id"},
+            "memory.create": {"memory_type", "content"},
+            "concept.create": {"canonical_name"},
+            "attention.recompute": set(),
+        }[action_type]
+        string_fields = {
+            "title", "description", "desired_outcome", "content",
+            "canonical_name", "context_id", "parent_goal_id", "memory_type", "item_id",
+        }
         for key, value in args.items():
-            if key in {"title", "description", "desired_outcome", "content", "canonical_name", "context_id", "parent_goal_id", "memory_type"}:
-                if value is not None and (not isinstance(value, str) or len(value) > 8000):
-                    raise AgentPolicyError(f"Invalid string argument: {key}")
+            if key not in string_fields:
+                continue
+            if key in required_strings:
+                if not isinstance(value, str) or not value.strip():
+                    raise AgentPolicyError(f"Required string argument is invalid: {key}")
+            elif value is not None and not isinstance(value, str):
+                raise AgentPolicyError(f"Invalid string argument: {key}")
+            if isinstance(value, str) and len(value) > (256 if key.endswith("_id") else 8000):
+                raise AgentPolicyError(f"String argument is too long: {key}")
         if action_type == "working_memory.set_priority":
             priority = args["priority"]
             if isinstance(priority, bool) or not isinstance(priority, (int, float)) or not 0 <= priority <= 1:
