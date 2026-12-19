@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from threading import Lock
 from typing import Any
 
 from neurocore.core.components import ComponentDescriptor, ComponentRegistry
@@ -162,6 +163,7 @@ class NeuroCore:
         self.data_dir = Path(data_dir)
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.event_bus = EventBus()
+        self.model_request_lock = Lock()
         self.registry = ComponentRegistry()
         self.store = SQLiteStore(self.data_dir / "neurocore.sqlite3")
         self.graph = GraphService(self.registry, self.store)
