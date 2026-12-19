@@ -22,6 +22,85 @@ class TypedAssociationTests(unittest.TestCase):
         self.runtime.close()
         self.temp_dir.cleanup()
 
+    def _open_legacy_link_runtime(self, directory_name="legacy-fixture", raw_type="legacy"):
+        self.runtime.close()
+        legacy_dir = Path(self.temp_dir.name) / directory_name
+        from unittest.mock import patch
+        from neurocore.storage.sqlite_store import SQLiteStore
+        with patch.object(SQLiteStore, "SCHEMA_VERSION", 10):
+            old_runtime = NeuroCore(legacy_dir)
+            first = old_runtime.memory.create("episodic", "Legacy A", "legacy:test")
+            second = old_runtime.memory.create("semantic", "Legacy B", "legacy:test")
+            link_id = str(uuid4())
+            old_runtime.store._connection.execute(
+                """INSERT INTO memory_links(
+                    link_id,source_id,target_id,relation_type,rationale,created_at,source,strength
+                ) VALUES(?,?,?,?,?,?,?,?)""",
+                (link_id, first.memory_id, second.memory_id, raw_type, "Initial rationale",
+                 "2026-12-19T00:00:00+00:00", "legacy:source", 0.5),
+            )
+            old_runtime.store._connection.commit()
+            old_runtime.close()
+        self.runtime = NeuroCore(legacy_dir)
+        return link_id
+
+    def test_noop_reclassification_is_audited(self):
+        link = self.runtime.memory.associate(
+            self.first.memory_id, self.second.memory_id, "supports",
+            "Initial typed association", "test:user",
+        )
+        result = self.runtime.memory.reclassify_association(
+            link.link_id, "supports", "supports", "Confirm existing classification",
+            "user:review", str(uuid4()), True,
+        )
+        self.assertEqual(result.relation_kind, "supports")
+        audit = self.runtime.memory.association_audit(link.link_id)
+        self.assertEqual(len(audit), 1)
+        self.assertEqual(audit[0]["previous_relation_kind"], "supports")
+        self.assertEqual(audit[0]["new_relation_kind"], "supports")
+
+    def test_audit_insert_failure_rolls_back_relation_kind_update(self):
+        link_id = self._open_legacy_link_runtime("legacy-audit-failure")
+        self.runtime.store._connection.execute(
+            """CREATE TRIGGER test_fail_reclassification_audit
+               BEFORE INSERT ON memory_link_reclassification_audit
+               BEGIN SELECT RAISE(ABORT, 'injected audit failure'); END"""
+        )
+        self.runtime.store._connection.commit()
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "injected audit failure"):
+            self.runtime.memory.reclassify_association(
+                link_id, "supports", "legacy_custom", "Must roll back",
+                "user:review", str(uuid4()), True,
+            )
+        link = next(item for item in self.runtime.memory.links() if item.link_id == link_id)
+        self.assertEqual(link.relation_kind, "legacy_custom")
+        self.assertEqual(self.runtime.memory.association_audit(link_id), [])
+
+    def test_concurrent_reclassification_uses_expected_kind_compare_and_set(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+
+        link_id = self._open_legacy_link_runtime("legacy-concurrency")
+        barrier = Barrier(2)
+
+        def apply(kind):
+            barrier.wait(timeout=5)
+            try:
+                self.runtime.memory.reclassify_association(
+                    link_id, kind, "legacy_custom", f"Classify as {kind}",
+                    "user:concurrent-test", str(uuid4()), True,
+                )
+                return "applied"
+            except StaleAssociationError:
+                return "stale"
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            outcomes = list(pool.map(apply, ("supports", "causes")))
+        self.assertCountEqual(outcomes, ["applied", "stale"])
+        self.assertEqual(len(self.runtime.memory.association_audit(link_id)), 1)
+        final = next(item for item in self.runtime.memory.links() if item.link_id == link_id)
+        self.assertIn(final.relation_kind, {"supports", "causes"})
+
     def test_symmetric_reverse_pairs_are_rejected_with_existing_link_id(self):
         for kind in ("related_to", "contradicts"):
             with self.subTest(kind=kind):
