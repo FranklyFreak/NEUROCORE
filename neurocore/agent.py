@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from threading import RLock
+from threading import Event, RLock
 from uuid import uuid4
 
 from neurocore.llm.service import LLMService
@@ -52,8 +52,44 @@ class AgentController:
         self._lock = RLock()
         self._pending: dict[str, ActionProposal] = {}
         self._consumed: set[str] = set()
+        self._active = False
+        self._active_request_id: str | None = None
+        self._active_cancel: Event | None = None
+
+    @property
+    def is_busy(self) -> bool:
+        with self._lock:
+            return self._active
+
+    def cancel(self) -> None:
+        with self._lock:
+            request_id = self._active_request_id
+            cancel_event = self._active_cancel
+            if cancel_event is not None:
+                cancel_event.set()
+        if request_id is not None:
+            self.llm.cancel(request_id)
 
     def propose(self, user_intent: str) -> ActionProposal:
+        with self._lock:
+            if self._active:
+                raise AgentPolicyError("An agent proposal is already being generated")
+            if self.runtime.conversation.is_busy:
+                raise AgentPolicyError("Finish or cancel the chat request before proposing an action")
+            self._active = True
+            self._active_request_id = str(uuid4())
+            self._active_cancel = Event()
+            request_id = self._active_request_id
+            cancel_event = self._active_cancel
+        try:
+            return self._propose(user_intent, request_id, cancel_event)
+        finally:
+            with self._lock:
+                self._active = False
+                self._active_request_id = None
+                self._active_cancel = None
+
+    def _propose(self, user_intent: str, request_id: str, cancel_event: Event) -> ActionProposal:
         intent = user_intent.strip()
         if not intent or len(intent) > 4000:
             raise ValueError("Action intent must contain 1..4000 characters")
@@ -79,7 +115,7 @@ class AgentController:
             "или уже подтверждённое в диалоге; не превращай предположения в факты.\n\n"
             f"Намерение пользователя: {intent}"
         )
-        response = self.llm.generate(prompt)
+        response = self.llm.generate(prompt, request_id=request_id, cancel_event=cancel_event)
         if len(response.text) > self.max_proposal_chars:
             raise AgentPolicyError("Model proposal exceeds configured response size")
         try:
@@ -118,6 +154,8 @@ class AgentController:
         if set(raw) != required:
             raise AgentPolicyError("Action proposal has missing or unexpected fields")
         action_type = raw["action_type"]
+        if not isinstance(action_type, str):
+            raise AgentPolicyError("Action type must be a string")
         if action_type != "none" and action_type not in self.ACTIONS:
             raise AgentPolicyError(f"Action type is not allowed: {action_type!r}")
         if not isinstance(raw["arguments"], dict):
@@ -243,6 +281,8 @@ class AgentController:
                      "rationale": proposal.rationale},
                 )
             elif proposal.action_type == "attention.recompute":
+                if self.runtime.working_memory.get_current_context() is None:
+                    raise AgentPolicyError("A current working context is required to recompute attention")
                 result = self.runtime.attention.recompute(reason="agent_requested")
             else:
                 raise AgentPolicyError("Action type is not implemented")
