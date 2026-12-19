@@ -1424,6 +1424,12 @@ class SQLiteStore:
             ).fetchall()
         return [dict(row) for row in rows]
 
+    def memory_link_exists(self, link_id: str) -> bool:
+        with self._lock:
+            return self._connection.execute(
+                "SELECT 1 FROM memory_links WHERE link_id=?", (link_id,)
+            ).fetchone() is not None
+
     def memory_link_reclassification_audit(self, link_id: str) -> list[dict[str, Any]]:
         with self._lock:
             rows = self._connection.execute(
