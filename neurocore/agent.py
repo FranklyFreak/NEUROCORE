@@ -53,7 +53,6 @@ class AgentController:
         self._lock = RLock()
         self._pending: dict[str, ActionProposal] = {}
         self._auto_allowed: set[str] = set()
-        self._consumed: set[str] = set()
         self._active = False
         self._active_request_id: str | None = None
         self._active_cancel: Event | None = None
@@ -161,6 +160,8 @@ class AgentController:
             )
             raise AgentPolicyError(proposal.rationale or "No safe action was proposed")
         with self._lock:
+            while len(self._pending) >= 20:
+                self._pending.pop(next(iter(self._pending)))
             self._pending[proposal.proposal_id] = proposal
         self.runtime.emit(
             "agent.action_proposed", self.COMPONENT_ID,
@@ -195,7 +196,7 @@ class AgentController:
             raise AgentPolicyError("Intent, rationale, expected effect and risk are required")
         if any(len(raw[key]) > 2000 for key in text_fields):
             raise AgentPolicyError("Proposal explanation exceeds the configured limit")
-        if raw["risk"] not in {"low", "medium", "high"}:
+        if not isinstance(raw["risk"], str) or raw["risk"] not in {"low", "medium", "high"}:
             raise AgentPolicyError("Risk must be low, medium or high")
         args = raw["arguments"]
         self._validate_arguments(action_type, args)
@@ -272,12 +273,11 @@ class AgentController:
     def execute(self, proposal_id: str, *, approved: bool) -> object:
         with self._lock:
             proposal = self._pending.get(proposal_id)
-            if proposal is None or proposal_id in self._consumed:
+            if proposal is None:
                 raise AgentPolicyError("Proposal is missing, expired or already consumed")
             if not approved and proposal.action_type not in self._auto_allowed:
                 raise AgentPolicyError("This action requires explicit user approval")
             self._pending.pop(proposal_id, None)
-            self._consumed.add(proposal_id)
         if not self.runtime.chronicle_connected:
             raise AgentPolicyError("Chronicle was disconnected before action execution")
         if self.runtime.cognitive_cycle.snapshot()["state"] != "stopped":
