@@ -908,7 +908,7 @@ class MainWindow(QMainWindow):
             self.reclassify_link_combo.blockSignals(False)
             self.reclassify_button.setEnabled(bool(links))
             link_lines = [
-                f"Типизированный тип: {link.relation_kind} · исходная строка: {link.relation_type!r}\n"
+                f"Тип: {ru.association_kind(link.relation_kind)} · исходная строка: {link.relation_type!r}\n"
                 f"Основание: {link.rationale} (источник: {link.source})"
                 for link in links
             ]
