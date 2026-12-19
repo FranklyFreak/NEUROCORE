@@ -190,6 +190,7 @@ class CognitiveCycleService:
             else None
         )
         provider_name, model_name = self._provider_identity()
+        think_mode = getattr(getattr(self.llm_service.provider, "config", None), "think", None)
         with self._condition:
             if self._stop_requested:
                 return CycleResult(cycle_id, "cancelled", context_id, provider=provider_name, model=model_name)
@@ -235,6 +236,7 @@ class CognitiveCycleService:
                     "context_id": context_id,
                     "provider": provider_name,
                     "model": model_name,
+                    "think": think_mode,
                 },
             ):
                 return CycleResult(
@@ -279,6 +281,7 @@ class CognitiveCycleService:
                     "duration_ms": duration_ms,
                     "ttft_ms": response.ttft_ms,
                     "generation_duration_ms": response.duration_ms,
+                    "think": think_mode,
                     "response_text": response_text,
                 },
             )
@@ -327,6 +330,7 @@ class CognitiveCycleService:
                     "provider": provider_name,
                     "model": model_name,
                     "error": error,
+                    "think": think_mode,
                     "duration_ms": max(0, int((time.monotonic() - started) * 1000)),
                     "ttft_ms": self._active_ttft_ms,
                 },
