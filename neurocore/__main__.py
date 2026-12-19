@@ -44,6 +44,8 @@ def main() -> int:
             print(f"Активных элементов рабочей памяти: {sum(len(runtime.working_memory.list_items(c.context_id, 'active')) for c in runtime.working_memory.list_contexts())}")
             print(f"Запросов маршрутизации: {len(runtime.store.working_routes())}")
             print(f"Embedding-модель: {semantic_status['model_name']}")
+            print(f"Хроника: {'подключена' if runtime.chronicle_connected else 'отключена'}")
+            print(f"Когнитивный цикл: {runtime.cognitive_cycle.snapshot()['state']}")
             from neurocore.visualization.ru import area
             print("Области: " + ", ".join(area(value) for value in snapshot.areas))
             return 0
