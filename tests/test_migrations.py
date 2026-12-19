@@ -272,8 +272,10 @@ class MigrationTests(unittest.TestCase):
                 original(store)
                 raise RuntimeError("injected B0 migration failure")
 
-            with patch.object(SQLiteStore, "SCHEMA_VERSION", 11), \\
-                 patch.object(SQLiteStore, "_migrate_10_to_11", fail_after_migration):
+            with (
+                patch.object(SQLiteStore, "SCHEMA_VERSION", 11),
+                patch.object(SQLiteStore, "_migrate_10_to_11", fail_after_migration),
+            ):
                 with self.assertRaisesRegex(RuntimeError, "injected B0 migration failure"):
                     SQLiteStore(path)
 
@@ -320,9 +322,11 @@ class MigrationTests(unittest.TestCase):
         with TemporaryDirectory() as temp:
             data_dir = Path(temp)
             path, _link_id = self._create_schema10_database_with_legacy_link(data_dir)
-            with patch.object(SQLiteStore, "SCHEMA_VERSION", 11), \\
-                 patch.object(SQLiteStore, "_create_migration_backup",
-                              side_effect=RuntimeError("backup verification failed")):
+            with (
+                patch.object(SQLiteStore, "SCHEMA_VERSION", 11),
+                patch.object(SQLiteStore, "_create_migration_backup",
+                             side_effect=RuntimeError("backup verification failed")),
+            ):
                 with self.assertRaisesRegex(RuntimeError, "backup verification failed"):
                     SQLiteStore(path)
             check = sqlite3.connect(path)
