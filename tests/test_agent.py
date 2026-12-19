@@ -133,6 +133,32 @@ class AgentControllerTests(unittest.TestCase):
         self.assertEqual(selected.context_id, context.context_id)
         self.assertEqual(self.runtime.working_memory.get_current_context().context_id, context.context_id)
 
+    def test_agent_can_adjust_salience_but_attention_preserves_manual_focus(self):
+        context = self.runtime.working_memory.create_context("Контекст внимания", "test:user")
+        self.runtime.working_memory.select_current_context(context.context_id, "test:user")
+        first = self.runtime.working_memory.add_text(context.context_id, "Пользовательский фокус", "test:user", 0.4)
+        second = self.runtime.working_memory.add_text(context.context_id, "Важная задача", "test:user", 0.5)
+        self.runtime.working_memory.focus(first.item_id)
+        self.set_payload(proposal("working_memory.set_priority", {
+            "item_id": second.item_id, "priority": 1.0,
+        }))
+        action = self.runtime.agent.propose("Повышай приоритет важной задачи")
+        updated = self.runtime.agent.execute(action.proposal_id, approved=True)
+        self.assertEqual(updated.priority, 1.0)
+        decision = self.runtime.attention.recompute(reason="test_after_agent_priority")
+        self.assertEqual(decision.selected_item_id, first.item_id)
+        self.assertEqual(decision.reason, "manual_override_preserved")
+
+    def test_agent_can_recompute_attention_from_real_context(self):
+        context = self.runtime.working_memory.create_context("Контекст", "test:user")
+        self.runtime.working_memory.select_current_context(context.context_id, "test:user")
+        item = self.runtime.working_memory.add_text(context.context_id, "Реальная запись", "test:user")
+        self.set_payload(proposal("attention.recompute", {}))
+        action = self.runtime.agent.propose("Пересчитай внимание")
+        decision = self.runtime.agent.execute(action.proposal_id, approved=True)
+        self.assertEqual(decision.context_id, context.context_id)
+        self.assertEqual(decision.selected_item_id, item.item_id)
+
     def test_agent_controller_is_registered_as_real_component(self):
         ids = {item.component_id for item in self.runtime.registry.all()}
         self.assertIn("agent.controller", ids)
