@@ -25,28 +25,28 @@ def main() -> int:
     runtime = NeuroCore(args.data_dir)
     try:
         if args.check:
-        snapshot = runtime.graph.snapshot()
-        print("Проверка ядра NEUROCORE: УСПЕШНО")
-        print(f"База данных: {args.data_dir / 'neurocore.sqlite3'}")
-        print(f"Зарегистрировано реальных компонентов: {len(snapshot.nodes)}")
-        print(f"Объявлено связей-зависимостей: {len(snapshot.edges)}")
-        print(f"Записей памяти: {len(runtime.memory.list(limit=100000))}")
-        print(f"Связей памяти: {len(runtime.memory.links())}")
-        print(f"Зарегистрировано понятий: {len(runtime.knowledge.list_concepts(limit=100000))}")
-        print(f"Типизированных отношений понятий: {len(runtime.knowledge.relations())}")
-        print(f"Связей воспоминание–понятие: {len(runtime.knowledge.memory_links())}")
-        semantic_status = runtime.semantic_memory.status()
-        print(f"Векторов семантической памяти: {semantic_status['current_vectors']}")
-        print(f"Ожидают индексации: {semantic_status['pending_vectors']}")
-        print(f"Кандидатов в знания: {len(runtime.consolidation.list_candidates())}")
-        print(f"Возможных связей кандидатов: {len(runtime.consolidation.relations())}")
-        print(f"Контекстов рабочей памяти: {len(runtime.working_memory.list_contexts())}")
-        print(f"Активных элементов рабочей памяти: {sum(len(runtime.working_memory.list_items(c.context_id, 'active')) for c in runtime.working_memory.list_contexts())}")
-        print(f"Запросов маршрутизации: {len(runtime.store.working_routes())}")
-        print(f"Embedding-модель: {semantic_status['model_name']}")
-        from neurocore.visualization.ru import area
-        print("Области: " + ", ".join(area(value) for value in snapshot.areas))
-        return 0
+            snapshot = runtime.graph.snapshot()
+            print("Проверка ядра NEUROCORE: УСПЕШНО")
+            print(f"База данных: {args.data_dir / 'neurocore.sqlite3'}")
+            print(f"Зарегистрировано реальных компонентов: {len(snapshot.nodes)}")
+            print(f"Объявлено связей-зависимостей: {len(snapshot.edges)}")
+            print(f"Записей памяти: {len(runtime.memory.list(limit=100000))}")
+            print(f"Связей памяти: {len(runtime.memory.links())}")
+            print(f"Зарегистрировано понятий: {len(runtime.knowledge.list_concepts(limit=100000))}")
+            print(f"Типизированных отношений понятий: {len(runtime.knowledge.relations())}")
+            print(f"Связей воспоминание–понятие: {len(runtime.knowledge.memory_links())}")
+            semantic_status = runtime.semantic_memory.status()
+            print(f"Векторов семантической памяти: {semantic_status['current_vectors']}")
+            print(f"Ожидают индексации: {semantic_status['pending_vectors']}")
+            print(f"Кандидатов в знания: {len(runtime.consolidation.list_candidates())}")
+            print(f"Возможных связей кандидатов: {len(runtime.consolidation.relations())}")
+            print(f"Контекстов рабочей памяти: {len(runtime.working_memory.list_contexts())}")
+            print(f"Активных элементов рабочей памяти: {sum(len(runtime.working_memory.list_items(c.context_id, 'active')) for c in runtime.working_memory.list_contexts())}")
+            print(f"Запросов маршрутизации: {len(runtime.store.working_routes())}")
+            print(f"Embedding-модель: {semantic_status['model_name']}")
+            from neurocore.visualization.ru import area
+            print("Области: " + ", ".join(area(value) for value in snapshot.areas))
+            return 0
 
         try:
             from PySide6.QtWidgets import QApplication
