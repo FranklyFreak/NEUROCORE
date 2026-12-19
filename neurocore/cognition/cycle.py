@@ -125,6 +125,15 @@ class CognitiveCycleService:
         ]
         return cycle_events[:limit]
 
+    def clear_history(self) -> int:
+        """Clear only persisted cycle journal entries while the cycle is stopped."""
+        with self._condition:
+            if self._closed:
+                raise CognitiveCycleError("Cognitive cycle service is closed")
+            if self._state != "stopped" or self._in_flight:
+                raise CycleBusyError("Stop the cognitive cycle before clearing its journal")
+            return self.runtime.store.delete_cognitive_cycle_events()
+
     def _record(self, event_type: str, message: str, data: dict[str, Any]) -> bool:
         event = SystemEvent.create(event_type, self.COMPONENT_ID, message, data)
         failures = self.event_bus.publish(event)
