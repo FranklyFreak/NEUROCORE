@@ -184,6 +184,30 @@ class WorkingMemoryTests(unittest.TestCase):
         self.assertEqual(self.runtime.working_memory.get_item(incoming.item_id).status, "active")
         self.assertNotEqual(first.item_id, second.item_id)
 
+    def test_current_context_selection_is_explicit_and_persistent(self) -> None:
+        second = self.runtime.working_memory.create_context("Вторая задача", "test:unit", capacity=3)
+        self.assertIsNone(self.runtime.working_memory.get_current_context())
+
+        selected = self.runtime.working_memory.select_current_context(
+            self.context.context_id, "user:desktop_interface",
+        )
+        self.assertEqual(selected.context_id, self.context.context_id)
+        self.assertEqual(
+            self.runtime.working_memory.get_current_context().context_id,
+            self.context.context_id,
+        )
+
+        self.runtime.working_memory.select_current_context(
+            second.context_id, "user:desktop_interface",
+        )
+        self.assertEqual(
+            self.runtime.working_memory.get_current_context().context_id,
+            second.context_id,
+        )
+
+        self.runtime.working_memory.set_context_status(second.context_id, "paused")
+        self.assertIsNone(self.runtime.working_memory.get_current_context())
+
     def test_automatic_focus_can_be_evicted_and_attention_moves_to_incoming_item(self) -> None:
         context = self.runtime.working_memory.create_context("Автофокус", "test", capacity=1)
         first = self.runtime.working_memory.add_text(
