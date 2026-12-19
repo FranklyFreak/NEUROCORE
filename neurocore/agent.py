@@ -75,6 +75,16 @@ class AgentController:
                 self._auto_allowed.add(action_type)
             else:
                 self._auto_allowed.discard(action_type)
+        self.runtime.emit(
+            "agent.permission_changed", self.COMPONENT_ID,
+            "Пользователь изменил автономное полномочие Хроники",
+            {
+                "action_type": action_type,
+                "enabled": enabled,
+                "actor": "user:desktop_interface",
+                "scope": "current_runtime_session",
+            },
+        )
 
     def auto_allowed(self, action_type: str) -> bool:
         with self._lock:
