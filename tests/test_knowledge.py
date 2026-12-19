@@ -34,7 +34,7 @@ def _downgrade_eviction_to_pre_b3(connection):
             metadata_json TEXT NOT NULL,
             focus_source TEXT CHECK(focus_source IS NULL OR focus_source IN ('manual','automatic','legacy')),
             CHECK((item_type='memory_reference' AND memory_id IS NOT NULL) OR
-                  (item_type='text' AND memory_id IS NULL)),
+                  (item_type='text' AND memory_id IS NULL))
         )"""
     )
     connection.execute(
