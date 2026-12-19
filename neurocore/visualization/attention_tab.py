@@ -28,7 +28,7 @@ class AttentionTab(QWidget):
         self.context_combo = QComboBox()
         self.select_button = QPushButton("Сделать текущим")
         self.clear_button = QPushButton("Снять текущий контекст")
-        self.clear_focus_button = QPushButton("Снять ручной/legacy фокус")
+        self.clear_focus_button = QPushButton("Сбросить фокус и пересчитать")
         self.recompute_button = QPushButton("Пересчитать внимание")
         self.select_button.clicked.connect(self._select_context)
         self.context_combo.currentIndexChanged.connect(self._update_controls)
