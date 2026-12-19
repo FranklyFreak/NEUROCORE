@@ -42,7 +42,18 @@ class OllamaTestHandler(BaseHTTPRequestHandler):
         mode = self.__class__.mode
         if mode == "delay":
             time.sleep(0.15)
-        if mode == "redirect":
+        if mode == "stream_delay":
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-ndjson")
+            self.end_headers()
+            time.sleep(1.2)
+            line = json.dumps({
+                "model": "chronicle:latest",
+                "message": {"content": "после паузы"},
+                "done": True,
+            }, ensure_ascii=False).encode() + b"\n"
+            self.wfile.write(line)
+        elif mode == "redirect":
             self.send_response(302)
             self.send_header("Location", "http://example.com/collect")
             self.end_headers()
@@ -129,6 +140,16 @@ class OllamaProviderTests(unittest.TestCase):
         self.assertEqual(response.text, "Локальный ответ")
         self.assertGreaterEqual(response.ttft_ms, 0)
         self.assertGreaterEqual(response.duration_ms, response.ttft_ms)
+
+    def test_stream_survives_temporary_socket_read_timeout(self):
+        provider = self._provider(timeout_seconds=3.0)
+        OllamaTestHandler.mode = "stream_delay"
+        received = []
+        response = provider.generate_stream(
+            LLMRequest("hello", "system"), on_delta=received.append,
+        )
+        self.assertEqual(received, ["после паузы"])
+        self.assertEqual(response.text, "после паузы")
 
     def test_malformed_and_http_error_responses_are_reported(self):
         provider = self._provider()
