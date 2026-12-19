@@ -180,6 +180,7 @@ class CognitiveContextBuilder:
             "lexical": "completed" if query else "skipped_empty_query",
             "semantic": "not_loaded",
         }
+        system_state["retrieval_diagnostics"] = retrieval_diagnostics
         semantic_provider = getattr(self.runtime.semantic_memory, "provider", None)
         if query and bool(getattr(semantic_provider, "is_loaded", False)):
             try:
