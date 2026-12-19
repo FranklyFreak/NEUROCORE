@@ -223,7 +223,7 @@ class CognitiveCycleTab(QWidget):
             self._busy = False
             self.connection_status.setText(
                 f"Подключено: {health.provider} / {health.model} — {health.details}. Тайм-аут генерации: 300 с."
-                + (" Режим thinking выключен." if think is False else " Используется режим модели по умолчанию.")
+                + (" Запрошен режим think=false." if think is False else " Используется режим модели по умолчанию.")
             )
             self.connection_status.setStyleSheet("")
             self.connection_status.setToolTip("")
@@ -365,7 +365,7 @@ class CognitiveCycleTab(QWidget):
                 if "ttft_ms" in data:
                     metrics = f" · TTFT {data.get('ttft_ms')} мс · генерация {data.get('generation_duration_ms', 0)} мс · цикл {data.get('duration_ms', 0)} мс"
                 if "think" in data:
-                    thinking_label = "выключен" if data.get("think") is False else "по умолчанию" if data.get("think") is None else str(data.get("think"))
+                    thinking_label = "think=false (запрошен)" if data.get("think") is False else "по умолчанию" if data.get("think") is None else str(data.get("think"))
                     metrics += f" · thinking {thinking_label}"
                 line = (
                     f"{event['occurred_at']} · "
