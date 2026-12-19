@@ -267,7 +267,7 @@ class OllamaProvider:
                 if exc.code >= 500:
                     raise ProviderUnavailableError(error_text) from exc
                 raise ProviderResponseError(error_text) from exc
-            except (URLError, TimeoutError, OSError) as exc:
+            except (URLError, TimeoutError, OSError, http.client.HTTPException) as exc:
                 raise ProviderUnavailableError(f"Ollama is unavailable: {exc}") from exc
 
             with response:
@@ -296,7 +296,7 @@ class OllamaProvider:
                         raise ProviderUnavailableError(
                             f"Ollama stream timed out after {self.config.timeout_seconds:.0f} seconds without data"
                         ) from exc
-                    except (URLError, OSError) as exc:
+                    except (URLError, OSError, http.client.HTTPException) as exc:
                         if cancel_event.is_set():
                             raise LLMRequestCancelled("LLM request was cancelled") from exc
                         raise ProviderUnavailableError(f"Ollama stream interrupted: {exc}") from exc
