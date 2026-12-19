@@ -22,6 +22,7 @@ class CycleResult:
     model: str = ""
     duration_ms: int = 0
     ttft_ms: int = 0
+    generation_duration_ms: int = 0
     error: str = ""
 
 
@@ -192,7 +193,7 @@ class CognitiveCycleService:
             with self._condition:
                 if self._stop_requested:
                     return
-                self._stream_text = (self._stream_text + fragment)[-self.max_output_chars:]
+                self._stream_text = (self._stream_text + fragment)[:self.max_output_chars]
                 if self._active_ttft_ms is None and first_token_ms is not None:
                     self._active_ttft_ms = first_token_ms
                 self._condition.notify_all()
@@ -265,6 +266,7 @@ class CognitiveCycleService:
                     "model": response.model,
                     "duration_ms": duration_ms,
                     "ttft_ms": response.ttft_ms,
+                    "generation_duration_ms": response.duration_ms,
                     "response_text": response_text,
                 },
             )
@@ -277,6 +279,7 @@ class CognitiveCycleService:
                 model=response.model,
                 duration_ms=duration_ms,
                 ttft_ms=response.ttft_ms,
+                generation_duration_ms=response.duration_ms,
                 error="" if journaled else "Could not persist cycle completion event",
             )
             self._last_result = result
