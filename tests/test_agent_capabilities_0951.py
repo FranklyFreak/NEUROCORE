@@ -149,6 +149,16 @@ class ChronicleCapabilities0951Tests(unittest.TestCase):
         self.runtime.agent.execute(action.proposal_id, approved=True)
         self.assertEqual(self.runtime.memory.list(), [])
 
+    def test_consolidation_actions_cannot_be_granted_auto_execution(self):
+        for action_type in (
+            "consolidation.extract_candidates",
+            "consolidation.analyze_candidates",
+            "consolidation.review_candidate",
+        ):
+            with self.subTest(action_type=action_type):
+                with self.assertRaises(AgentPolicyError):
+                    self.runtime.agent.set_auto_allowed(action_type, True)
+
     def test_runtime_context_explains_agent_platform_and_model_identity(self):
         snapshot = CognitiveContextBuilder(self.runtime).build("проверка")
         data = snapshot.to_dict()
