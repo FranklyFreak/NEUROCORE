@@ -110,6 +110,18 @@ class ChronicleCapabilities0951Tests(unittest.TestCase):
         self.assertEqual(relation.source, "agent:chronicle")
         self.assertEqual(relation.relation_type, "is_a")
 
+    def test_agent_can_create_real_working_context(self):
+        self.set_payload(proposal("working_memory.create_context", {
+            "name": "План Хроники",
+            "capacity": 8,
+        }))
+        action = self.runtime.agent.propose("Создай рабочий контекст")
+        context = self.runtime.agent.execute(action.proposal_id, approved=True)
+        self.assertEqual(context.name, "План Хроники")
+        self.assertEqual(context.capacity, 8)
+        self.assertEqual(context.source, "agent:chronicle")
+        self.assertEqual(context.status, "active")
+
     def test_agent_can_add_real_memory_reference_to_working_context(self):
         context = self.runtime.working_memory.create_context("Рабочий контекст", "test:user")
         memory = self.runtime.memory.create("semantic", "Подтверждённое знание", "test:user")
