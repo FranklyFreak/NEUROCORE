@@ -1437,13 +1437,15 @@ class SQLiteStore:
                 raise KeyError(goal_id)
             if row["status"] in {"completed", "cancelled"}:
                 raise ValueError("Terminal goals cannot be edited")
-            self._connection.execute(
+            cursor = self._connection.execute(
                 """UPDATE goals SET title=?,description=?,desired_outcome=?,
-                   metadata_json=?,updated_at=? WHERE goal_id=?""",
+                   metadata_json=?,updated_at=? WHERE goal_id=? AND status NOT IN ('completed','cancelled')""",
                 (title, description, desired_outcome,
                  json.dumps(metadata, ensure_ascii=False, sort_keys=True),
                  datetime.now(timezone.utc).isoformat(), goal_id),
             )
+            if cursor.rowcount != 1:
+                raise ValueError("Terminal goals cannot be edited")
             updated = self._connection.execute(
                 "SELECT * FROM goals WHERE goal_id=?", (goal_id,)
             ).fetchone()
