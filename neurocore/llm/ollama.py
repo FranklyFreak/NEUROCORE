@@ -128,18 +128,30 @@ class OllamaProvider:
             raise ProviderResponseError("Ollama response must be a JSON object")
         return payload
 
-    def health(self) -> ProviderHealth:
-        if not self.config.enabled:
-            return ProviderHealth(False, self.NAME, self.config.model, "provider disabled")
-        request = Request(self._url("/api/tags"), headers={"Accept": "application/json"}, method="GET")
+    def list_models(self) -> tuple[str, ...]:
+        """Explicitly query the local Ollama model catalog; construction stays offline."""
+        request = Request(
+            self._url("/api/tags"),
+            headers={"Accept": "application/json"},
+            method="GET",
+        )
         payload = self._read_json(request)
         models = payload.get("models")
         if not isinstance(models, list):
             raise ProviderResponseError("Ollama /api/tags response has no models list")
         names = {
-            item.get("name") for item in models
-            if isinstance(item, dict) and isinstance(item.get("name"), str)
+            item.get("name").strip()
+            for item in models
+            if isinstance(item, dict)
+            and isinstance(item.get("name"), str)
+            and item.get("name").strip()
         }
+        return tuple(sorted(names))
+
+    def health(self) -> ProviderHealth:
+        if not self.config.enabled:
+            return ProviderHealth(False, self.NAME, self.config.model, "provider disabled")
+        names = set(self.list_models())
         available = self.config.model in names or any(
             name.split(":")[0] == self.config.model.split(":")[0] for name in names
         )

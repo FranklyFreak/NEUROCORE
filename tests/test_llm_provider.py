@@ -171,5 +171,20 @@ class OllamaProviderTests(unittest.TestCase):
         self.assertIsInstance(errors[0], LLMRequestCancelled)
 
 
+
+    def test_explicit_model_discovery_works_before_connection(self):
+        provider = OllamaProvider(OllamaConfig(endpoint=self.endpoint))
+        self.assertEqual(provider.list_models(), ("chronicle:latest",))
+        self.assertFalse(provider.config.enabled)
+        self.assertFalse(OllamaTestHandler.started.is_set())
+
+    def test_health_reports_missing_model_without_connecting(self):
+        provider = OllamaProvider(OllamaConfig(
+            endpoint=self.endpoint, model="missing-model:latest", enabled=True,
+        ))
+        health = provider.health()
+        self.assertFalse(health.available)
+        self.assertIn("model not found", health.details)
+
 if __name__ == "__main__":
     unittest.main()
