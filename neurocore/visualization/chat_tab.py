@@ -150,11 +150,11 @@ class ChronicleChatTab(QWidget):
             self.status.setText("Опиши, какое действие Хроника должна предложить.")
             return
         history = self.runtime.conversation.history()
-        dialogue = "\\n".join(
+        dialogue = "\n".join(
             ("Пользователь: " if item.role == "user" else "Хроника: ") + item.content
             for item in history[-8:]
         )
-        intent = (f"Контекст последнего диалога:\\n{dialogue}\\n\\nНовая просьба пользователя:\\n{request}")[-12000:]
+        intent = (f"Контекст последнего диалога:\n{dialogue}\n\nНовая просьба пользователя:\n{request}")[-12000:]
         self._busy = True
         self.status.setText("Хроника формирует предложение. Никакие изменения пока не выполняются…")
         self.send_button.setEnabled(False)
@@ -174,12 +174,12 @@ class ChronicleChatTab(QWidget):
         self._update_controls()
         import json
         details = (
-            f"Действие: {proposal.action_type}\\n"
-            f"Намерение: {proposal.intent}\\n"
-            f"Аргументы:\\n{json.dumps(proposal.arguments, ensure_ascii=False, indent=2)}\\n\\n"
-            f"Обоснование: {proposal.rationale}\\n"
-            f"Ожидаемый эффект: {proposal.expected_effect}\\n"
-            f"Риск: {proposal.risk}\\n\\n"
+            f"Действие: {proposal.action_type}\n"
+            f"Намерение: {proposal.intent}\n"
+            f"Аргументы:\n{json.dumps(proposal.arguments, ensure_ascii=False, indent=2)}\n\n"
+            f"Обоснование: {proposal.rationale}\n"
+            f"Ожидаемый эффект: {proposal.expected_effect}\n"
+            f"Риск: {proposal.risk}\n\n"
             "Выполнить это действие через штатный сервис NEUROCORE?"
         )
         answer = QMessageBox.question(
