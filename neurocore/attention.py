@@ -12,6 +12,7 @@ from neurocore.storage.sqlite_store import SQLiteStore
 from neurocore.working_memory import WorkingMemoryService, WorkingContext, WorkingItem
 from neurocore.tasks import TaskService
 from neurocore.goals import GoalService
+from neurocore.salience import salience_sort_key
 
 
 @dataclass(frozen=True, slots=True)
@@ -176,14 +177,13 @@ class AttentionService:
 
     @staticmethod
     def _sort_key(candidate: dict[str, Any]) -> tuple[Any, ...]:
-        updated = datetime.fromisoformat(candidate["updated_at"]).timestamp()
-        return (
-            -int(candidate["manual_override"]),
-            -int(candidate["active_work_relevance"]),
-            -candidate["priority"],
-            -updated,
-            candidate["created_at"],
-            candidate["item_id"],
+        return salience_sort_key(
+            manual_override=candidate["manual_override"],
+            active_work_relevance=candidate["active_work_relevance"],
+            priority=candidate["priority"],
+            updated_at=candidate["updated_at"],
+            created_at=candidate["created_at"],
+            item_id=candidate["item_id"],
         )
 
     def _handle_event(self, event: SystemEvent) -> None:
