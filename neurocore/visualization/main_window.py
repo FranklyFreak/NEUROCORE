@@ -461,9 +461,9 @@ class MainWindow(QMainWindow):
         self.working_context_close.setEnabled(context.status != "closed")
         self.working_add_text.setEnabled(context.status == "active")
         self.working_add_ref.setEnabled(context.status == "active")
-        for item in self.runtime.working_memory.list_items(context_id, "active"):
+        for item in self.runtime.working_memory.list_items(context_id):
             prefix = "★ " if item.focused else ""
-            label = f"{prefix}[{item.priority:.2f}] {item.content.replace(chr(10), ' ')[:100]}"
+            label = f"{prefix}[{item.status}] [{item.priority:.2f}] {item.content.replace(chr(10), ' ')[:100]}"
             row = QListWidgetItem(label); row.setData(Qt.ItemDataRole.UserRole, item.item_id); self.working_item_list.addItem(row)
         self._working_item_changed()
 
@@ -471,19 +471,27 @@ class MainWindow(QMainWindow):
         item_id = self._selected_working_item()
         context_id = self._selected_working_context()
         context_active = bool(context_id and self.runtime.working_memory.get_context(context_id).status == "active")
-        enabled = bool(item_id)
-        self.working_focus_button.setEnabled(enabled and context_active)
-        self.working_remove_button.setEnabled(enabled)
-        self.working_route_button.setEnabled(enabled and context_active)
         if not item_id:
-            self.working_item_details.clear(); return
+            self.working_focus_button.setEnabled(False)
+            self.working_remove_button.setEnabled(False)
+            self.working_route_button.setEnabled(False)
+            self.working_item_details.clear()
+            return
         item = self.runtime.working_memory.get_item(item_id)
+        active_item = item.status == "active"
+        self.working_focus_button.setEnabled(active_item and context_active)
+        self.working_remove_button.setEnabled(active_item)
+        self.working_route_button.setEnabled(active_item and context_active)
         routes = self.runtime.working_memory.routes(item_id)
         route_lines = [f"• {r['destination_component_id']} · событие отправлено · {r['created_at']}\n  Основание: {r['rationale']}" for r in routes]
         self.working_item_details.setPlainText(
             f"Тип: {item.item_type}\nСтатус: {item.status}\nПриоритет: {item.priority:.2f}\n"
-            f"Фокус: {'да' if item.focused else 'нет'}\nИсточник: {item.source}\n"
-            f"ID долговременной памяти: {item.memory_id or 'нет'}\n\nТекст / снимок на момент добавления:\n{item.content}\n\n"
+            f"Фокус: {'да' if item.focused else 'нет'} ({item.focus_source or 'нет'})\nИсточник: {item.source}\n"
+            f"ID долговременной памяти: {item.memory_id or 'нет'}\n"
+            f"Вытеснен: {item.evicted_at or 'нет'}\nПричина: {item.eviction_reason or 'нет'}\n"
+            f"Источник вытеснения: {item.eviction_source or 'нет'}\n"
+            f"Операция вытеснения: {item.eviction_operation_id or 'нет'}\n\n"
+            f"Текст / снимок на момент добавления:\n{item.content}\n\n"
             "МАРШРУТИЗАЦИЯ (событие отправлено; обработка не подтверждена):\n" + ("\n".join(route_lines) or "Запросов пока нет.")
         )
 
