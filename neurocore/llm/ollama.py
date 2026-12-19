@@ -258,6 +258,7 @@ class OllamaProvider:
                 except AttributeError:
                     active_socket = None
                 if active_socket is not None:
+                    active_socket.settimeout(self.config.timeout_seconds)
                     with self._lock:
                         self._active_sockets[request.request_id] = active_socket
                     if cancel_event.is_set():
