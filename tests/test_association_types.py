@@ -145,11 +145,21 @@ class TypedAssociationTests(unittest.TestCase):
         self.assertEqual(updated.relation_kind, "supports")
         self.assertEqual(updated.relation_type, "Raw Legacy / Keep Exactly")
         self.assertEqual(updated.strength, 0.37)
+        events_after_apply = self.runtime.store._connection.execute(
+            "SELECT COUNT(*) FROM events WHERE event_type='memory.association_reclassified'"
+        ).fetchone()[0]
+        self.assertEqual(events_after_apply, 1)
         replay = self.runtime.memory.reclassify_association(
             link_id, "supports", "legacy_custom", "Direction checked",
             "user:review", operation_id, True,
         )
         self.assertEqual(replay.relation_kind, "supports")
+        self.assertEqual(
+            self.runtime.store._connection.execute(
+                "SELECT COUNT(*) FROM events WHERE event_type='memory.association_reclassified'"
+            ).fetchone()[0],
+            events_after_apply,
+        )
         self.assertEqual(len(self.runtime.memory.association_audit(link_id)), 1)
         with self.assertRaises(IdempotencyConflictError):
             self.runtime.memory.reclassify_association(
