@@ -199,5 +199,14 @@ class OllamaProviderTests(unittest.TestCase):
             provider.generate(request)
         self.assertFalse(OllamaTestHandler.started.is_set())
 
+
+    def test_health_requires_exact_installed_model_tag(self):
+        provider = OllamaProvider(OllamaConfig(
+            endpoint=self.endpoint, model="chronicle:other", enabled=True,
+        ))
+        health = provider.health()
+        self.assertFalse(health.available)
+        self.assertIn("model not found", health.details)
+
 if __name__ == "__main__":
     unittest.main()

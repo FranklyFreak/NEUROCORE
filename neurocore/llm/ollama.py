@@ -153,9 +153,7 @@ class OllamaProvider:
         if not self.config.enabled:
             return ProviderHealth(False, self.NAME, self.config.model, "provider disabled")
         names = set(self.list_models())
-        available = self.config.model in names or any(
-            name.split(":")[0] == self.config.model.split(":")[0] for name in names
-        )
+        available = self.config.model in names
         return ProviderHealth(
             available, self.NAME, self.config.model,
             "model available" if available else "Ollama reachable; configured model not found",
