@@ -34,14 +34,61 @@ class AgentController:
     COMPONENT_ID = "agent.controller"
     SOURCE = "agent:chronicle"
     ACTIONS = {
-        "goal.create",
-        "task.create",
-        "working_memory.add_text",
-        "working_memory.select_context",
-        "working_memory.set_priority",
-        "memory.create",
-        "concept.create",
+        "goal.create", "goal.update", "goal.transition",
+        "task.create", "task.transition", "task.assign_goal", "task.unassign_goal",
+        "task.attach_context", "task.detach_context",
+        "working_memory.add_text", "working_memory.add_memory_reference",
+        "working_memory.select_context", "working_memory.set_priority",
+        "working_memory.set_context_status", "working_memory.clear_focus",
+        "working_memory.remove_item", "working_memory.route_item",
+        "memory.create", "memory.update", "memory.archive", "memory.associate",
+        "memory.reclassify_association",
+        "concept.create", "concept.add_alias", "concept.link_memory", "concept.relate",
         "attention.recompute",
+        "consolidation.extract_candidates", "consolidation.analyze_candidates",
+        "consolidation.review_candidate",
+    }
+    ALWAYS_CONFIRM_ACTIONS = {
+        "goal.update", "goal.transition",
+        "task.transition", "task.assign_goal", "task.unassign_goal",
+        "task.attach_context", "task.detach_context",
+        "working_memory.set_context_status", "working_memory.clear_focus",
+        "working_memory.remove_item", "working_memory.route_item",
+        "memory.update", "memory.archive", "memory.associate", "memory.reclassify_association",
+        "concept.add_alias", "concept.link_memory", "concept.relate",
+        "consolidation.review_candidate",
+    }
+    ACTION_LABELS = {
+        "goal.create": "Создавать цели",
+        "goal.update": "Изменять существующие цели",
+        "goal.transition": "Менять статус целей",
+        "task.create": "Создавать задачи",
+        "task.transition": "Менять статус задач",
+        "task.assign_goal": "Назначать задаче цель",
+        "task.unassign_goal": "Снимать цель с задачи",
+        "task.attach_context": "Связывать задачу с рабочим контекстом",
+        "task.detach_context": "Отвязывать рабочий контекст от задачи",
+        "working_memory.add_text": "Добавлять записи в рабочую память",
+        "working_memory.add_memory_reference": "Добавлять ссылки на воспоминания",
+        "working_memory.select_context": "Переключать рабочий контекст",
+        "working_memory.set_priority": "Менять приоритет элементов",
+        "working_memory.set_context_status": "Приостанавливать и закрывать контексты",
+        "working_memory.clear_focus": "Снимать текущий фокус",
+        "working_memory.remove_item": "Удалять элементы рабочей памяти",
+        "working_memory.route_item": "Маршрутизировать элементы",
+        "memory.create": "Создавать воспоминания",
+        "memory.update": "Редактировать воспоминания",
+        "memory.archive": "Архивировать воспоминания",
+        "memory.associate": "Создавать ассоциации воспоминаний",
+        "memory.reclassify_association": "Переклассифицировать ассоциации",
+        "concept.create": "Создавать понятия",
+        "concept.add_alias": "Добавлять псевдонимы понятий",
+        "concept.link_memory": "Связывать воспоминания с понятиями",
+        "concept.relate": "Создавать отношения между понятиями",
+        "attention.recompute": "Пересчитывать внимание",
+        "consolidation.extract_candidates": "Извлекать кандидатов в знания",
+        "consolidation.analyze_candidates": "Анализировать кандидатов в знания",
+        "consolidation.review_candidate": "Принимать решения по кандидатам",
     }
 
     def __init__(self, runtime, llm_service: LLMService, *, max_proposal_chars: int = 12000):
@@ -68,6 +115,8 @@ class AgentController:
     def set_auto_allowed(self, action_type: str, enabled: bool) -> None:
         if action_type not in self.ACTIONS:
             raise AgentPolicyError(f"Unknown action permission: {action_type!r}")
+        if enabled and action_type in self.ALWAYS_CONFIRM_ACTIONS:
+            raise AgentPolicyError("This action always requires an explicit confirmation")
         if not isinstance(enabled, bool):
             raise ValueError("enabled must be boolean")
         with self._lock:
@@ -87,8 +136,13 @@ class AgentController:
         )
 
     def auto_allowed(self, action_type: str) -> bool:
+        if action_type in self.ALWAYS_CONFIRM_ACTIONS:
+            return False
         with self._lock:
             return action_type in self._auto_allowed
+
+    def requires_confirmation(self, action_type: str) -> bool:
+        return action_type in self.ALWAYS_CONFIRM_ACTIONS or not self.auto_allowed(action_type)
 
     def close(self, timeout: float = 310.0) -> bool:
         with self._lock:
@@ -144,8 +198,10 @@ class AgentController:
             "\"action_type\": string, \"arguments\": object, "
             "\"intent\": string, \"rationale\": string, "
             "\"expected_effect\": string, \"risk\": \"low\"|\"medium\"|\"high\"}. "
-            "Разрешённые action_type: goal.create, task.create, working_memory.add_text, "
-            "working_memory.select_context, working_memory.set_priority, memory.create, concept.create, attention.recompute. "
+            f"Разрешённые action_type: {', '.join(sorted(self.ACTIONS))}. "
+            f"Всегда требующие подтверждения действия: {', '.join(sorted(self.ALWAYS_CONFIRM_ACTIONS))}. "
+            "Создавай только одно действие за предложение. Для переходов статуса указывай ожидаемый текущий статус. "
+            "Для связей всегда указывай основание. Маршрутизация означает только публикацию запроса, не подтверждение обработки. "
             "Если действие не требуется или фактов недостаточно, верни "
             "{\"action_type\":\"none\",\"arguments\":{},\"intent\":\"...\","
             "\"rationale\":\"...\",\"expected_effect\":\"no change\",\"risk\":\"low\"}. "
@@ -215,9 +271,10 @@ class AgentController:
             raise AgentPolicyError("Risk must be low, medium or high")
         args = raw["arguments"]
         self._validate_arguments(action_type, args)
+        effective_risk = "high" if action_type in self.ALWAYS_CONFIRM_ACTIONS else raw["risk"]
         return ActionProposal(
             str(uuid4()), action_type, dict(args), raw["intent"].strip(),
-            raw["rationale"].strip(), raw["expected_effect"].strip(), raw["risk"],
+            raw["rationale"].strip(), raw["expected_effect"].strip(), effective_risk,
         )
 
     @staticmethod
@@ -228,69 +285,121 @@ class AgentController:
     def _validate_arguments(self, action_type: str, args: dict) -> None:
         schemas = {
             "goal.create": ({"title", "description", "desired_outcome", "parent_goal_id"}, {"title"}),
+            "goal.update": ({"goal_id", "title", "description", "desired_outcome"}, {"goal_id"}),
+            "goal.transition": ({"goal_id", "transition", "expected_status", "rationale"}, {"goal_id", "transition", "expected_status", "rationale"}),
             "task.create": ({"title", "description", "priority"}, {"title"}),
+            "task.transition": ({"task_id", "transition", "reason"}, {"task_id", "transition"}),
+            "task.assign_goal": ({"task_id", "goal_id"}, {"task_id", "goal_id"}),
+            "task.unassign_goal": ({"task_id"}, {"task_id"}),
+            "task.attach_context": ({"task_id", "context_id"}, {"task_id", "context_id"}),
+            "task.detach_context": ({"context_id"}, {"context_id"}),
             "working_memory.add_text": ({"context_id", "content", "priority"}, {"context_id", "content"}),
+            "working_memory.add_memory_reference": ({"context_id", "memory_id", "priority"}, {"context_id", "memory_id"}),
             "working_memory.select_context": ({"context_id"}, {"context_id"}),
             "working_memory.set_priority": ({"item_id", "priority"}, {"item_id", "priority"}),
+            "working_memory.set_context_status": ({"context_id", "status"}, {"context_id", "status"}),
+            "working_memory.clear_focus": ({"context_id"}, {"context_id"}),
+            "working_memory.remove_item": ({"item_id"}, {"item_id"}),
+            "working_memory.route_item": ({"item_id", "destination_component_id", "rationale"}, {"item_id", "destination_component_id", "rationale"}),
             "memory.create": ({"memory_type", "content", "tags"}, {"memory_type", "content"}),
+            "memory.update": ({"memory_id", "memory_type", "content", "tags", "event_date"}, {"memory_id", "memory_type", "content"}),
+            "memory.archive": ({"memory_id"}, {"memory_id"}),
+            "memory.associate": ({"source_id", "target_id", "relation_kind", "rationale", "strength"}, {"source_id", "target_id", "relation_kind", "rationale"}),
+            "memory.reclassify_association": ({"link_id", "relation_kind", "expected_relation_kind", "rationale"}, {"link_id", "relation_kind", "expected_relation_kind", "rationale"}),
             "concept.create": ({"canonical_name", "description"}, {"canonical_name"}),
+            "concept.add_alias": ({"concept_id", "alias", "rationale"}, {"concept_id", "alias", "rationale"}),
+            "concept.link_memory": ({"memory_id", "concept_id", "relation_type", "rationale"}, {"memory_id", "concept_id", "relation_type", "rationale"}),
+            "concept.relate": ({"source_concept_id", "target_concept_id", "relation_type", "rationale"}, {"source_concept_id", "target_concept_id", "relation_type", "rationale"}),
             "attention.recompute": (set(), set()),
+            "consolidation.extract_candidates": (set(), set()),
+            "consolidation.analyze_candidates": (set(), set()),
+            "consolidation.review_candidate": ({"candidate_id", "decision"}, {"candidate_id", "decision"}),
         }
         if action_type == "none":
             if args:
                 raise AgentPolicyError("No-op proposal must not include arguments")
             return
+        if action_type not in schemas:
+            raise AgentPolicyError(f"Action type is not allowed: {action_type!r}")
         allowed, required = schemas[action_type]
         self._only_keys(args, allowed, required)
-        required_strings = {
-            "goal.create": {"title"},
-            "task.create": {"title"},
-            "working_memory.add_text": {"context_id", "content"},
-            "working_memory.select_context": {"context_id"},
-            "working_memory.set_priority": {"item_id"},
-            "memory.create": {"memory_type", "content"},
-            "concept.create": {"canonical_name"},
-            "attention.recompute": set(),
-        }[action_type]
+
         string_fields = {
-            "title", "description", "desired_outcome", "content",
-            "canonical_name", "context_id", "parent_goal_id", "memory_type", "item_id",
+            "title", "description", "desired_outcome", "content", "canonical_name",
+            "context_id", "parent_goal_id", "goal_id", "task_id", "item_id", "memory_id",
+            "memory_type", "source_id", "target_id", "relation_kind", "expected_relation_kind",
+            "link_id", "concept_id", "alias", "relation_type", "source_concept_id",
+            "target_concept_id", "transition", "expected_status", "rationale", "reason",
+            "destination_component_id", "status", "event_date", "candidate_id", "decision",
         }
         for key, value in args.items():
-            if key not in string_fields:
-                continue
-            if key in required_strings:
-                if not isinstance(value, str) or not value.strip():
+            if key in string_fields:
+                if key in required and (not isinstance(value, str) or not value.strip()):
                     raise AgentPolicyError(f"Required string argument is invalid: {key}")
-            elif value is not None and not isinstance(value, str):
-                raise AgentPolicyError(f"Invalid string argument: {key}")
-            if isinstance(value, str) and len(value) > (256 if key.endswith("_id") else 8000):
-                raise AgentPolicyError(f"String argument is too long: {key}")
-        if action_type == "working_memory.set_priority":
-            priority = args["priority"]
-            if isinstance(priority, bool) or not isinstance(priority, (int, float)) or not 0 <= priority <= 1:
-                raise AgentPolicyError("Working-memory priority must be between 0 and 1")
-        if action_type == "task.create":
-            priority = args.get("priority", 0.5)
-            if isinstance(priority, bool) or not isinstance(priority, (int, float)) or not 0 <= priority <= 1:
-                raise AgentPolicyError("Task priority must be between 0 and 1")
-        if action_type == "working_memory.add_text":
-            priority = args.get("priority", 0.5)
-            if isinstance(priority, bool) or not isinstance(priority, (int, float)) or not 0 <= priority <= 1:
-                raise AgentPolicyError("Working-memory priority must be between 0 and 1")
-        if action_type == "memory.create":
+                if value is not None and not isinstance(value, str):
+                    raise AgentPolicyError(f"Invalid string argument: {key}")
+                if isinstance(value, str) and len(value) > (256 if key.endswith("_id") else 8000):
+                    raise AgentPolicyError(f"String argument is too long: {key}")
+
+        numeric_ranges = {"priority": (0.0, 1.0), "strength": (0.0, 1.0)}
+        for key, (minimum, maximum) in numeric_ranges.items():
+            if key in args:
+                value = args[key]
+                if isinstance(value, bool) or not isinstance(value, (int, float)):
+                    raise AgentPolicyError(f"{key} must be a number")
+                if not minimum <= float(value) <= maximum:
+                    raise AgentPolicyError(f"{key} must be between {minimum} and {maximum}")
+
+        if action_type in {"memory.create", "memory.update"}:
             if args["memory_type"] not in {"semantic", "episodic"}:
                 raise AgentPolicyError("Memory type must be semantic or episodic")
-            tags = args.get("tags", [])
-            if not isinstance(tags, list) or len(tags) > 20 or any(not isinstance(tag, str) or len(tag) > 80 for tag in tags):
-                raise AgentPolicyError("Memory tags must be a list of at most 20 short strings")
+        if "tags" in args:
+            tags = args["tags"]
+            if not isinstance(tags, list) or len(tags) > 20 or any(
+                not isinstance(tag, str) or not tag.strip() or len(tag) > 80 for tag in tags
+            ):
+                raise AgentPolicyError("Tags must be a list of at most 20 short non-empty strings")
+        if action_type == "goal.transition":
+            if args["transition"] not in {"activate", "pause", "resume", "complete", "cancel"}:
+                raise AgentPolicyError("Unsupported goal transition")
+            if args["expected_status"] not in self.runtime.goals.STATUSES:
+                raise AgentPolicyError("Unsupported expected goal status")
+        if action_type == "task.transition":
+            if args["transition"] not in {"activate", "interrupt", "resume", "complete", "cancel"}:
+                raise AgentPolicyError("Unsupported task transition")
+            if args["transition"] == "interrupt" and not args.get("reason", "").strip():
+                raise AgentPolicyError("Task interruption requires a reason")
+        if action_type == "working_memory.set_context_status" and args["status"] not in {"active", "paused", "closed"}:
+            raise AgentPolicyError("Unsupported working-context status")
+        if action_type == "memory.associate":
+            if args["relation_kind"] not in self.runtime.memory.ASSOCIATION_KINDS:
+                raise AgentPolicyError("Unsupported memory association type")
+        if action_type == "memory.reclassify_association":
+            if args["relation_kind"] not in self.runtime.memory.ASSOCIATION_KINDS:
+                raise AgentPolicyError("Unsupported new association type")
+            if args["expected_relation_kind"] not in self.runtime.memory.ASSOCIATION_EXPECTED_KINDS:
+                raise AgentPolicyError("Unsupported expected association type")
+        if action_type == "concept.link_memory":
+            from neurocore.knowledge_models import CONCEPT_MEMORY_RELATIONS
+            if args["relation_type"] not in CONCEPT_MEMORY_RELATIONS:
+                raise AgentPolicyError("Unsupported memory-concept relation type")
+        if action_type == "concept.relate":
+            from neurocore.knowledge_models import CONCEPT_RELATION_TYPES
+            if args["relation_type"] not in CONCEPT_RELATION_TYPES:
+                raise AgentPolicyError("Unsupported concept relation type")
+        if action_type == "consolidation.review_candidate":
+            if args["decision"] not in self.runtime.consolidation.STATUSES - {"pending"}:
+                raise AgentPolicyError("Unsupported candidate review decision")
 
     def execute(self, proposal_id: str, *, approved: bool) -> object:
         with self._lock:
             proposal = self._pending.get(proposal_id)
             if proposal is None:
                 raise AgentPolicyError("Proposal is missing, expired or already consumed")
-            if not approved and proposal.action_type not in self._auto_allowed:
+            if not approved and (
+                proposal.action_type in self.ALWAYS_CONFIRM_ACTIONS
+                or proposal.action_type not in self._auto_allowed
+            ):
                 raise AgentPolicyError("This action requires explicit user approval")
             self._pending.pop(proposal_id, None)
         if not self.runtime.chronicle_connected:
@@ -363,6 +472,102 @@ class AgentController:
                 if self.runtime.working_memory.get_current_context() is None:
                     raise AgentPolicyError("A current working context is required to recompute attention")
                 result = self.runtime.attention.recompute(reason="agent_requested")
+            elif proposal.action_type == "goal.update":
+                current = self.runtime.goals.get_goal(args["goal_id"])
+                metadata = dict(current.metadata)
+                metadata.update({"last_agent_proposal_id": proposal_id, "last_agent_operation_id": operation_id})
+                result = self.runtime.goals.update_goal(
+                    args["goal_id"], self.SOURCE, args.get("title"),
+                    args.get("description"), args.get("desired_outcome"), metadata,
+                )
+            elif proposal.action_type == "goal.transition":
+                transition = args["transition"]
+                method = getattr(self.runtime.goals, transition)
+                result = method(
+                    args["goal_id"], self.SOURCE, args["rationale"], operation_id,
+                    expected_status=args["expected_status"],
+                )
+            elif proposal.action_type == "task.transition":
+                transition = args["transition"]
+                if transition == "interrupt":
+                    result = self.runtime.tasks.interrupt(args["task_id"], args["reason"], self.SOURCE)
+                else:
+                    result = getattr(self.runtime.tasks, transition)(args["task_id"])
+            elif proposal.action_type == "task.assign_goal":
+                result = self.runtime.tasks.assign_goal(args["task_id"], args["goal_id"], self.SOURCE)
+            elif proposal.action_type == "task.unassign_goal":
+                result = self.runtime.tasks.unassign_goal(args["task_id"], self.SOURCE)
+            elif proposal.action_type == "task.attach_context":
+                result = self.runtime.tasks.attach_context(args["task_id"], args["context_id"])
+            elif proposal.action_type == "task.detach_context":
+                result = self.runtime.tasks.detach_context(args["context_id"])
+            elif proposal.action_type == "working_memory.add_memory_reference":
+                context = self.runtime.working_memory.get_context(args["context_id"])
+                if context.status != "active":
+                    raise AgentPolicyError("Target working context is not active")
+                result = self.runtime.working_memory.add_memory_reference(
+                    context.context_id, args["memory_id"], float(args.get("priority", 0.5)), operation_id,
+                )
+            elif proposal.action_type == "working_memory.set_context_status":
+                result = self.runtime.working_memory.set_context_status(args["context_id"], args["status"])
+            elif proposal.action_type == "working_memory.clear_focus":
+                current = self.runtime.working_memory.get_current_context()
+                if current is None or current.context_id != args["context_id"]:
+                    raise AgentPolicyError("Focus can only be cleared in the current context")
+                result = self.runtime.working_memory.clear_focus(args["context_id"], self.SOURCE)
+            elif proposal.action_type == "working_memory.remove_item":
+                current = self.runtime.working_memory.get_current_context()
+                item = self.runtime.working_memory.get_item(args["item_id"])
+                if current is None or item.context_id != current.context_id or item.status != "active":
+                    raise AgentPolicyError("Only an active item in the current context can be removed")
+                result = self.runtime.working_memory.remove_item(item.item_id)
+            elif proposal.action_type == "working_memory.route_item":
+                result = self.runtime.working_memory.route_item(
+                    args["item_id"], args["destination_component_id"], args["rationale"],
+                )
+            elif proposal.action_type == "memory.update":
+                current = self.runtime.memory.get(args["memory_id"])
+                metadata = dict(current.metadata)
+                metadata.update({"last_agent_proposal_id": proposal_id, "last_agent_operation_id": operation_id,
+                                 "last_agent_rationale": proposal.rationale})
+                result = self.runtime.memory.update(
+                    args["memory_id"], args["memory_type"], args["content"], self.SOURCE,
+                    tags=args.get("tags", list(current.tags)), metadata=metadata,
+                    event_date=args.get("event_date", current.event_date), actor=self.SOURCE,
+                )
+            elif proposal.action_type == "memory.archive":
+                self.runtime.memory.archive(args["memory_id"], actor=self.SOURCE)
+                result = {"memory_id": args["memory_id"], "archived": True}
+            elif proposal.action_type == "memory.associate":
+                result = self.runtime.memory.associate(
+                    args["source_id"], args["target_id"], args["relation_kind"],
+                    args["rationale"], self.SOURCE, float(args.get("strength", 1.0)),
+                )
+            elif proposal.action_type == "memory.reclassify_association":
+                result = self.runtime.memory.reclassify_association(
+                    args["link_id"], args["relation_kind"], args["expected_relation_kind"],
+                    args["rationale"], self.SOURCE, operation_id, direction_confirmed=True,
+                )
+            elif proposal.action_type == "concept.add_alias":
+                result = self.runtime.knowledge.add_alias(
+                    args["concept_id"], args["alias"], args["rationale"], self.SOURCE,
+                )
+            elif proposal.action_type == "concept.link_memory":
+                result = self.runtime.knowledge.link_memory(
+                    args["memory_id"], args["concept_id"], args["relation_type"],
+                    args["rationale"], self.SOURCE,
+                )
+            elif proposal.action_type == "concept.relate":
+                result = self.runtime.knowledge.relate(
+                    args["source_concept_id"], args["target_concept_id"],
+                    args["relation_type"], args["rationale"], self.SOURCE,
+                )
+            elif proposal.action_type == "consolidation.extract_candidates":
+                result = self.runtime.consolidation.extract_candidates()
+            elif proposal.action_type == "consolidation.analyze_candidates":
+                result = self.runtime.consolidation.analyze_candidates()
+            elif proposal.action_type == "consolidation.review_candidate":
+                result = self.runtime.consolidation.review(args["candidate_id"], args["decision"])
             else:
                 raise AgentPolicyError("Action type is not implemented")
             result_id = next((
