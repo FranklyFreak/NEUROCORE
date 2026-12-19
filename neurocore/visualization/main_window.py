@@ -1154,11 +1154,19 @@ class MainWindow(QMainWindow):
         self.refresh_memories(select_id=next(iter(self.selected_memory_ids)))
 
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt API name
-        self._refresh_timer.stop()
-        try: self.runtime.close()
-        except Exception as exc: QMessageBox.warning(self, "Ошибка завершения NEUROCORE", str(exc))
+        try:
+            if not self.cognition_tab.shutdown():
+                QMessageBox.warning(
+                    self,
+                    "NEUROCORE ещё выполняет операцию",
+                    "Подключение или запрос к Ollama ещё выполняется. Дождись завершения операции и повтори закрытие.",
+                )
+                event.ignore()
+                return
+            self._refresh_timer.stop()
+            self.runtime.close()
+        except Exception as exc:
+            QMessageBox.warning(self, "Ошибка завершения NEUROCORE", str(exc))
+            event.ignore()
+            return
         event.accept()
-
-    def closeEvent(self, event) -> None:
-        self.cognition_tab.shutdown()
-        super().closeEvent(event)
