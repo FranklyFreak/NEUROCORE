@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
 )
 
 from neurocore.core.runtime import NeuroCore
+from neurocore.visualization import ru
 
 
 class _WorkerSignals(QObject):
@@ -254,7 +255,10 @@ class CognitiveCycleTab(QWidget):
             for event in events:
                 data = event.get("data") or {}
                 detail = data.get("response_text") or data.get("error") or ""
-                line = f"{event['occurred_at']} · {event['event_type']}"
+                line = (
+                    f"{event['occurred_at']} · "
+                    f"{ru.event_type(event['event_type'])} · {event['message']}"
+                )
                 if detail:
                     line += f" · {str(detail)[:180]}"
                 self.history_list.addItem(QListWidgetItem(line))

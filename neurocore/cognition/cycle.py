@@ -393,6 +393,12 @@ class CognitiveCycleService:
             self._stop_requested = True
             self._state = "stopping" if self._in_flight else "stopped"
             request_id = self._active_request_id
+            thread_alive = (
+                self._scheduler_thread is not None
+                and self._scheduler_thread.is_alive()
+            )
+            if self._in_flight or thread_alive:
+                self._state = "stopping"
             self._condition.notify_all()
         if request_id:
             self.llm_service.cancel(request_id)
