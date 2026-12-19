@@ -147,6 +147,12 @@ class GoalService:
         new_status = self.TRANSITIONS.get((expected_status, action))
         if new_status is None:
             raise ValueError(f"Недопустимый переход цели: {expected_status} → {action}")
+        if new_status in self.TERMINAL:
+            nonterminal_children = [
+                child for child in self.children(goal_id) if child.status not in self.TERMINAL
+            ]
+            if nonterminal_children:
+                raise ValueError("Нельзя завершить цель, пока есть незавершённые дочерние цели")
         try:
             row, applied = self.store.transition_goal(
                 goal_id, expected_status, new_status, source, rationale,
