@@ -607,9 +607,17 @@ class AgentController:
                 raise AgentPolicyError("Action type is not implemented")
             result_id = next((
                 getattr(result, field) for field in
-                ("goal_id", "task_id", "item_id", "memory_id", "concept_id", "context_id", "decision_id")
+                ("goal_id", "task_id", "item_id", "memory_id", "concept_id", "context_id",
+                 "decision_id", "link_id", "relation_id", "candidate_id")
                 if getattr(result, field, None) is not None
             ), None)
+            if result_id is None and isinstance(result, dict):
+                result_id = next((
+                    result.get(field) for field in
+                    ("goal_id", "task_id", "item_id", "memory_id", "concept_id", "context_id",
+                     "decision_id", "link_id", "relation_id", "candidate_id")
+                    if result.get(field) is not None
+                ), None)
             self.runtime.emit(
                 "agent.action_executed", self.COMPONENT_ID,
                 "Действие Хроники выполнено через Runtime Service",
