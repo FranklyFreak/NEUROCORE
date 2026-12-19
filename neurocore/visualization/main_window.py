@@ -197,6 +197,12 @@ class MainWindow(QMainWindow):
         link_form.addRow("Новый тип:", self.reclassify_kind)
         link_form.addRow("Основание:", self.reclassify_rationale)
         link_form.addRow(self.reclassify_button)
+        self.usage_rationale = QLineEdit()
+        self.usage_rationale.setPlaceholderText("Почему подтверждаешь использование этой связи?")
+        self.confirm_link_usage_button = QPushButton("Подтвердить использование выбранной связи")
+        self.confirm_link_usage_button.clicked.connect(self._confirm_association_use)
+        link_form.addRow("Подтверждение использования:", self.usage_rationale)
+        link_form.addRow(self.confirm_link_usage_button)
         left_layout.addWidget(link_group)
 
         right = QWidget(); right_layout = QVBoxLayout(right)
@@ -916,14 +922,17 @@ class MainWindow(QMainWindow):
             self.reclassify_link_combo.clear()
             for link in links:
                 self.reclassify_link_combo.addItem(
-                    f"{ru.association_kind(link.relation_kind)} · исходная строка: {link.relation_type!r} · {link.link_id[:8]}",
+                    f"{ru.association_kind(link.relation_kind)} · использовано: {link.confirmed_use_count} · {link.link_id[:8]}",
                     link.link_id,
                 )
             self.reclassify_link_combo.blockSignals(False)
             self.reclassify_button.setEnabled(bool(links))
+            self.confirm_link_usage_button.setEnabled(bool(links))
             link_lines = [
                 f"Тип: {ru.association_kind(link.relation_kind)} · исходная строка: {link.relation_type!r}\n"
-                f"Основание: {link.rationale} (источник: {link.source})"
+                f"Основание: {link.rationale} (источник: {link.source})\n"
+                f"Подтверждённое использование: {link.confirmed_use_count}; "
+                f"последнее: {link.last_confirmed_use_at or 'нет'}"
                 for link in links
             ]
             semantic_score = self._semantic_scores.get(memory.memory_id)
@@ -936,10 +945,12 @@ class MainWindow(QMainWindow):
         elif len(selected) > 1:
             self.reclassify_link_combo.clear()
             self.reclassify_button.setEnabled(False)
+            self.confirm_link_usage_button.setEnabled(False)
             self.memory_details.setPlainText(f"Выбрано записей: {len(selected)}. Для создания ассоциации выберите ровно две.")
         else:
             self.reclassify_link_combo.clear()
             self.reclassify_button.setEnabled(False)
+            self.confirm_link_usage_button.setEnabled(False)
             self.memory_details.setPlainText("Выберите запись памяти, чтобы посмотреть её свойства.")
         self.memory_canvas.set_graph(self.runtime.memory_graph.snapshot(), self.selected_memory_ids)
 
@@ -1048,6 +1059,29 @@ class MainWindow(QMainWindow):
         except Exception as exc:
             QMessageBox.warning(self, "Не удалось создать связь", str(exc)); return
         self.link_rationale.clear(); self.refresh_memories()
+
+    def _confirm_association_use(self) -> None:
+        link_id = self.reclassify_link_combo.currentData()
+        rationale = self.usage_rationale.text().strip()
+        if not link_id:
+            QMessageBox.information(self, "Нет выбранной связи", "Выберите существующую связь.")
+            return
+        if not rationale:
+            QMessageBox.information(self, "Нужно основание", "Опишите, почему подтверждаешь использование.")
+            return
+        try:
+            self.runtime.memory.confirm_association_use(
+                link_id=link_id,
+                actor="user:desktop_interface",
+                rationale=rationale,
+                operation_id=str(uuid4()),
+            )
+        except Exception as exc:
+            QMessageBox.warning(self, "Не удалось подтвердить использование", str(exc))
+            return
+        self.usage_rationale.clear()
+        if self.selected_memory_ids:
+            self.refresh_memories(select_id=next(iter(self.selected_memory_ids)))
 
     def _reclassify_selected_link(self) -> None:
         link_id = self.reclassify_link_combo.currentData()
