@@ -82,14 +82,14 @@ class MigrationTests(unittest.TestCase):
                     store._connection.execute(
                         "SELECT value FROM metadata WHERE key='schema_version'"
                     ).fetchone()[0],
-                    "10",
+                    "11",
                 )
                 self.assertEqual(store.get_memory(memory_id).content, "Сохраняемая запись")
                 self.assertEqual(store.get_working_context(context_id)["name"], "Старый контекст")
                 self.assertEqual(store.get_working_item(item_id)["content"], "Старый рабочий элемент")
                 self.assertEqual(
                     store._connection.execute(
-                        "SELECT COUNT(*) FROM schema_migrations WHERE version IN (8,9,10)"
+                        "SELECT COUNT(*) FROM schema_migrations WHERE version IN (8,9,10,11)"
                     ).fetchone()[0],
                     3,
                 )
@@ -100,8 +100,9 @@ class MigrationTests(unittest.TestCase):
                 store.close()
 
             backups = list(data_dir.glob("neurocore.sqlite3.pre-migration-*.bak"))
-            self.assertEqual(len(backups), 1)
-            backup = sqlite3.connect(backups[0])
+            legacy_backups = [item for item in backups if ".pre-migration-v" not in item.name]
+            self.assertEqual(len(legacy_backups), 1)
+            backup = sqlite3.connect(legacy_backups[0])
             try:
                 self.assertEqual(backup.execute("PRAGMA integrity_check").fetchone()[0], "ok")
                 self.assertEqual(
@@ -118,11 +119,29 @@ class MigrationTests(unittest.TestCase):
             finally:
                 backup.close()
 
-            # Reopening an already upgraded database is idempotent and does not
-            # create another pre-migration backup.
+            # Each sequential migration has its own verified pre-step checkpoint.
+            for version in (7, 8, 9, 10):
+                step_backups = list(data_dir.glob(
+                    f"neurocore.sqlite3.pre-migration-v{version}-*.bak"
+                ))
+                self.assertEqual(len(step_backups), 1)
+                step = sqlite3.connect(step_backups[0])
+                try:
+                    self.assertEqual(step.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+                    self.assertEqual(step.execute("PRAGMA foreign_key_check").fetchall(), [])
+                    self.assertEqual(
+                        step.execute("SELECT value FROM metadata WHERE key='schema_version'").fetchone()[0],
+                        str(version),
+                    )
+                finally:
+                    step.close()
+
+            # Reopening an already upgraded database is idempotent and creates no new backup.
             reopened = SQLiteStore(path)
             reopened.close()
-            self.assertEqual(len(list(data_dir.glob("neurocore.sqlite3.pre-migration-*.bak"))), 1)
+            self.assertEqual(
+                len(list(data_dir.glob("neurocore.sqlite3.pre-migration-*.bak"))), 5
+            )
 
     def test_failed_migration_rolls_back_schema_and_version(self):
         with TemporaryDirectory() as temp:
