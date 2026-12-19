@@ -620,7 +620,7 @@ class AgentController:
             result_id = next((
                 getattr(result, field) for field in
                 ("goal_id", "task_id", "item_id", "memory_id", "concept_id", "context_id",
-                 "decision_id", "link_id", "relation_id", "candidate_id")
+                 "decision_id", "link_id", "relation_id", "candidate_id", "route_id", "interruption_id")
                 if getattr(result, field, None) is not None
             ), None)
             if result_id is None and isinstance(result, dict):
