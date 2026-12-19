@@ -22,6 +22,7 @@ from neurocore.llm.ollama import OllamaConfig, OllamaProvider, ProviderUnavailab
 from neurocore.llm.context import CognitiveContextBuilder
 from neurocore.llm.service import LLMService
 from neurocore.cognition.cycle import CognitiveCycleService
+from neurocore.conversation import ConversationService
 
 
 class NeuroCore:
