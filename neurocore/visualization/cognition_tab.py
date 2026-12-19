@@ -278,7 +278,9 @@ class CognitiveCycleTab(QWidget):
             self.history_list.clear()
             self.connection_status.setText(f"Журнал циклов очищен. Удалено записей: {deleted}.")
         except Exception as exc:
-            self._show_connection_error(f"{type(exc).__name__}: {exc}")
+            detail = f"{type(exc).__name__}: {exc}"
+            self.connection_status.setText(f"Не удалось очистить журнал циклов: {detail}")
+            self.connection_status.setToolTip(detail)
         self.refresh()
 
     def start_cycle(self) -> None:
