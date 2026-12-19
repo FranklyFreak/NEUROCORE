@@ -15,21 +15,22 @@ from neurocore.visualization import ru
 
 
 class _WorkerSignals(QObject):
-    finished = Signal(object)
-    failed = Signal(str)
+    finished = Signal(int, object)
+    failed = Signal(int, str)
 
 
 class _Worker(QRunnable):
-    def __init__(self, callback: Callable[[], object]) -> None:
+    def __init__(self, worker_id: int, callback: Callable[[], object]) -> None:
         super().__init__()
+        self.worker_id = worker_id
         self.callback = callback
         self.signals = _WorkerSignals()
 
     def run(self) -> None:
         try:
-            self.signals.finished.emit(self.callback())
+            self.signals.finished.emit(self.worker_id, self.callback())
         except Exception as exc:
-            self.signals.failed.emit(f"{type(exc).__name__}: {exc}")
+            self.signals.failed.emit(self.worker_id, f"{type(exc).__name__}: {exc}")
 
 
 class CognitiveCycleTab(QWidget):
@@ -40,6 +41,7 @@ class CognitiveCycleTab(QWidget):
         self.runtime = runtime
         self.pool = QThreadPool(self)
         self._workers: dict[int, tuple[_Worker, Callable[[object], None]]] = {}
+        self._worker_sequence = 0
         self._busy = False
         self._last_output_cycle: str | None = None
         self._last_stream_text = ""
@@ -122,17 +124,15 @@ class CognitiveCycleTab(QWidget):
         self._busy = True
         self.connection_status.setText("Выполняется операция с Ollama…")
         self.connection_status.setToolTip("")
-        worker = _Worker(callback)
+        self._worker_sequence += 1
+        worker_id = self._worker_sequence
+        worker = _Worker(worker_id, callback)
         # Keep the QRunnable alive until its queued GUI-thread completion handler runs.
         worker.setAutoDelete(False)
-        worker_id = id(worker)
         self._workers[worker_id] = (worker, on_success)
-        worker.signals.finished.connect(
-            lambda result, key=worker_id: self._on_worker_finished(key, result)
-        )
-        worker.signals.failed.connect(
-            lambda message, key=worker_id: self._on_worker_failed(key, message)
-        )
+        # Bound QObject slots ensure queued delivery back to the GUI thread.
+        worker.signals.finished.connect(self._on_worker_finished)
+        worker.signals.failed.connect(self._on_worker_failed)
         try:
             self.pool.start(worker)
         except Exception as exc:
