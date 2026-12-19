@@ -86,6 +86,8 @@ class RuntimeChronicleTests(unittest.TestCase):
         self.runtime.disconnect_chronicle()
         self.assertFalse(self.runtime.chronicle_connected)
         self.assertFalse(self.runtime.chronicle_provider.config.enabled)
+        self.assertIs(self.runtime.conversation_llm.provider, self.runtime.chronicle_provider)
+        self.assertIs(self.runtime.agent_llm.provider, self.runtime.chronicle_provider)
 
     def test_runtime_exposes_explicit_thinking_mode(self):
         health = self.runtime.connect_chronicle(
