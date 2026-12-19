@@ -317,7 +317,10 @@ class SQLiteStore:
             if migration is None:
                 raise RuntimeError(f"Отсутствует миграция схемы {version} → {target}")
             try:
-                self._create_migration_backup(version)
+                # 0.8.0 introduces independent rollback points for each cognition block.
+                # Earlier legacy migrations retain the original pre-upgrade backup.
+                if version >= 10:
+                    self._create_migration_backup(version)
                 self._connection.execute("BEGIN IMMEDIATE")
                 migration()
                 self._connection.execute(
@@ -341,6 +344,14 @@ class SQLiteStore:
         try:
             self._connection.backup(backup)
             backup.commit()
+            version_row = backup.execute(
+                "SELECT value FROM metadata WHERE key='schema_version'"
+            ).fetchone()
+            if version_row is None or int(version_row["value"]) != source_version:
+                raise RuntimeError(
+                    f"Резервная копия имеет неожиданную версию схемы "
+                    f"(ожидалась {source_version})"
+                )
             integrity = backup.execute("PRAGMA integrity_check").fetchone()[0]
             if integrity != "ok":
                 raise RuntimeError(
