@@ -35,7 +35,7 @@ class FakeChatProvider:
         started = datetime.now(timezone.utc).isoformat()
         for index, fragment in enumerate(fragments):
             if on_delta is not None:
-                on_delta(fragment, 12 if index == 0 else None)
+                on_delta(fragment)
         return LLMResponse(
             request.request_id, "".join(fragments), self.NAME, "fake-model",
             started, 30, 12,
@@ -90,7 +90,8 @@ class ConversationServiceTests(unittest.TestCase):
         )
         self.runtime.conversation.send("Второй вопрос")
         self.assertEqual("".join(item[0] for item in fragments), "Ответ Хроники")
-        self.assertEqual(fragments[0][1], 12)
+        self.assertIsInstance(fragments[0][1], int)
+        self.assertGreaterEqual(fragments[0][1], 0)
         self.assertIn("Первый вопрос", self.provider.requests[-1].user_prompt)
         self.assertIn("Ответ Хроники", self.provider.requests[-1].user_prompt)
 
