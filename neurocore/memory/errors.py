@@ -14,3 +14,7 @@ class IdempotencyConflictError(ValueError):
 
 class StaleAssociationError(ValueError):
     """The association no longer has the expected classification."""
+
+
+class AssociationUsageIdempotencyConflictError(ValueError):
+    """An association-use operation ID was reused with a different payload."""
