@@ -498,6 +498,30 @@ class SQLiteStore:
         self._connection.execute("ALTER TABLE tasks ADD COLUMN goal_linked_at TEXT")
         self._connection.execute("CREATE INDEX idx_tasks_goal_id ON tasks(goal_id)")
         self._connection.execute(
+            """CREATE TRIGGER trg_tasks_goal_nonterminal_insert
+               BEFORE INSERT ON tasks
+               WHEN NEW.goal_id IS NOT NULL
+                    AND EXISTS (
+                        SELECT 1 FROM goals
+                        WHERE goal_id=NEW.goal_id AND status IN ('completed','cancelled')
+                    )
+               BEGIN
+                   SELECT RAISE(ABORT, 'task goal must be non-terminal');
+               END"""
+        )
+        self._connection.execute(
+            """CREATE TRIGGER trg_tasks_goal_nonterminal_update
+               BEFORE UPDATE OF goal_id ON tasks
+               WHEN NEW.goal_id IS NOT NULL
+                    AND EXISTS (
+                        SELECT 1 FROM goals
+                        WHERE goal_id=NEW.goal_id AND status IN ('completed','cancelled')
+                    )
+               BEGIN
+                   SELECT RAISE(ABORT, 'task goal must be non-terminal');
+               END"""
+        )
+        self._connection.execute(
             """CREATE TABLE goal_status_audit (
                 audit_id TEXT PRIMARY KEY,
                 operation_id TEXT NOT NULL UNIQUE,
