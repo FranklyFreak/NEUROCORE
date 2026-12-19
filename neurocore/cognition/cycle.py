@@ -144,8 +144,18 @@ class CognitiveCycleService:
             return self._execute_cycle()
         finally:
             with self._condition:
-                if not self._in_flight and self._state == "running_once":
+                scheduler_alive = (
+                    self._scheduler_thread is not None
+                    and self._scheduler_thread.is_alive()
+                )
+                if (
+                    not self._in_flight
+                    and not scheduler_alive
+                    and self._state in {"running_once", "stopping"}
+                ):
                     self._state = "stopped"
+                    self._stop_requested = False
+                    self._paused = False
                 self._condition.notify_all()
 
     def _execute_cycle(self) -> CycleResult:
