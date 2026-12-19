@@ -259,8 +259,14 @@ class OllamaProvider:
                     http_request, timeout=min(self.config.timeout_seconds, 30.0)
                 )
             except HTTPError as exc:
-                body_text = exc.read(min(self.config.max_response_bytes, 4096)).decode("utf-8", "replace")
-                raise ProviderResponseError(f"Ollama returned HTTP {exc.code}: {body_text[:1000]}") from exc
+                try:
+                    body_text = exc.read(min(self.config.max_response_bytes, 4096)).decode("utf-8", "replace")
+                except (OSError, http.client.HTTPException):
+                    body_text = "response body could not be read"
+                error_text = f"Ollama returned HTTP {exc.code}: {body_text[:1000]}"
+                if exc.code >= 500:
+                    raise ProviderUnavailableError(error_text) from exc
+                raise ProviderResponseError(error_text) from exc
             except (URLError, TimeoutError, OSError) as exc:
                 raise ProviderUnavailableError(f"Ollama is unavailable: {exc}") from exc
 
