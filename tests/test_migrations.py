@@ -33,7 +33,128 @@ def _downgrade_route_table_to_v9(connection):
     )
 
 
+def _downgrade_eviction_to_pre_b3(connection):
+    for trigger in (
+        "trg_working_items_eviction_insert", "trg_working_items_eviction_terminal",
+        "trg_working_item_add_audit_immutable_update", "trg_working_item_add_audit_immutable_delete",
+    ):
+        connection.execute(f"DROP TRIGGER IF EXISTS {trigger}")
+    connection.execute("DROP INDEX IF EXISTS uq_working_items_eviction_operation")
+    connection.execute("DROP INDEX IF EXISTS idx_working_item_add_audit_context")
+    connection.execute("DROP TABLE IF EXISTS working_item_add_audit")
+    connection.execute(
+        """CREATE TABLE working_items_pre_b3 (
+            item_id TEXT PRIMARY KEY,
+            context_id TEXT NOT NULL REFERENCES working_contexts(context_id) ON DELETE CASCADE,
+            item_type TEXT NOT NULL CHECK(item_type IN ('text','memory_reference')),
+            content TEXT NOT NULL,
+            source TEXT NOT NULL,
+            memory_id TEXT REFERENCES memories(memory_id),
+            priority REAL NOT NULL CHECK(priority >= 0.0 AND priority <= 1.0),
+            focused INTEGER NOT NULL DEFAULT 0 CHECK(focused IN (0,1)),
+            status TEXT NOT NULL CHECK(status IN ('active','removed')),
+            position INTEGER NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            metadata_json TEXT NOT NULL,
+            focus_source TEXT CHECK(focus_source IS NULL OR focus_source IN ('manual','automatic','legacy')),
+            CHECK((item_type='memory_reference' AND memory_id IS NOT NULL) OR
+                  (item_type='text' AND memory_id IS NULL)),
+            CHECK((focused=1 AND focus_source IS NOT NULL) OR
+                  (focused=0 AND focus_source IS NULL))
+        )"""
+    )
+    connection.execute(
+        """INSERT INTO working_items_pre_b3(
+            item_id,context_id,item_type,content,source,memory_id,priority,focused,status,
+            position,created_at,updated_at,metadata_json,focus_source
+        )
+        SELECT item_id,context_id,item_type,content,source,memory_id,priority,
+               CASE WHEN status='evicted' THEN 0 ELSE focused END,
+               CASE WHEN status='evicted' THEN 'removed' ELSE status END,
+               position,created_at,updated_at,metadata_json,
+               CASE WHEN status='evicted' THEN NULL ELSE focus_source END
+        FROM working_items"""
+    )
+    connection.execute(
+        """CREATE TABLE working_routes_pre_b3 (
+            route_id TEXT PRIMARY KEY,
+            item_id TEXT NOT NULL REFERENCES working_items_pre_b3(item_id),
+            destination_component_id TEXT NOT NULL REFERENCES components(component_id),
+            rationale TEXT NOT NULL,
+            event_id TEXT NOT NULL UNIQUE,
+            status TEXT NOT NULL CHECK(status IN ('pending','emitted','failed')),
+            created_at TEXT NOT NULL
+        )"""
+    )
+    connection.execute(
+        """INSERT INTO working_routes_pre_b3
+           SELECT route_id,item_id,destination_component_id,rationale,event_id,status,created_at
+           FROM working_routes"""
+    )
+    connection.execute(
+        """CREATE TABLE attention_decisions_pre_b3 (
+            decision_id TEXT PRIMARY KEY,
+            context_id TEXT NOT NULL REFERENCES working_contexts(context_id) ON DELETE RESTRICT,
+            selected_item_id TEXT REFERENCES working_items_pre_b3(item_id) ON DELETE RESTRICT,
+            decision_source TEXT NOT NULL CHECK(decision_source IN ('explicit_recompute','state_change')),
+            reason TEXT NOT NULL,
+            candidates_json TEXT NOT NULL,
+            occurred_at TEXT NOT NULL
+        )"""
+    )
+    connection.execute(
+        """INSERT INTO attention_decisions_pre_b3
+           SELECT decision_id,context_id,selected_item_id,decision_source,reason,candidates_json,occurred_at
+           FROM attention_decisions"""
+    )
+    connection.execute("DROP TABLE working_routes")
+    connection.execute("DROP TABLE attention_decisions")
+    connection.execute("DROP TABLE working_items")
+    connection.execute("ALTER TABLE working_items_pre_b3 RENAME TO working_items")
+    connection.execute("ALTER TABLE working_routes_pre_b3 RENAME TO working_routes")
+    connection.execute("ALTER TABLE attention_decisions_pre_b3 RENAME TO attention_decisions")
+    connection.execute(
+        "CREATE INDEX idx_working_items_context ON working_items(context_id,status,position)"
+    )
+    connection.execute(
+        "CREATE UNIQUE INDEX idx_working_items_one_focus ON working_items(context_id) "
+        "WHERE focused=1 AND status='active'"
+    )
+    connection.execute(
+        "CREATE INDEX idx_working_routes_item ON working_routes(item_id,created_at DESC)"
+    )
+    connection.execute(
+        "CREATE INDEX idx_attention_decisions_context ON attention_decisions(context_id,occurred_at DESC)"
+    )
+    connection.execute(
+        """CREATE TRIGGER trg_working_items_focus_source_insert
+           BEFORE INSERT ON working_items
+           WHEN (NEW.focused=1 AND NEW.focus_source IS NULL)
+                OR (NEW.focused=0 AND NEW.focus_source IS NOT NULL)
+           BEGIN SELECT RAISE(ABORT, 'working item focus source mismatch'); END"""
+    )
+    connection.execute(
+        """CREATE TRIGGER trg_working_items_focus_source_update
+           BEFORE UPDATE OF focused,focus_source ON working_items
+           WHEN (NEW.focused=1 AND NEW.focus_source IS NULL)
+                OR (NEW.focused=0 AND NEW.focus_source IS NOT NULL)
+           BEGIN SELECT RAISE(ABORT, 'working item focus source mismatch'); END"""
+    )
+    connection.execute(
+        """CREATE TRIGGER trg_attention_decisions_immutable_update
+           BEFORE UPDATE ON attention_decisions
+           BEGIN SELECT RAISE(ABORT, 'attention decisions are append-only'); END"""
+    )
+    connection.execute(
+        """CREATE TRIGGER trg_attention_decisions_immutable_delete
+           BEFORE DELETE ON attention_decisions
+           BEGIN SELECT RAISE(ABORT, 'attention decisions are append-only'); END"""
+    )
+
+
 def _downgrade_attention_to_pre_b2(connection):
+    _downgrade_eviction_to_pre_b3(connection)
     for trigger in (
         "trg_working_items_focus_source_insert",
         "trg_working_items_focus_source_update",
