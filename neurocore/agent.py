@@ -144,7 +144,12 @@ class AgentController:
             "или уже подтверждённое в диалоге; не превращай предположения в факты.\n\n"
             f"Намерение пользователя: {intent}"
         )
-        response = self.llm.generate(prompt, request_id=request_id, cancel_event=cancel_event)
+        if not self.runtime.model_request_lock.acquire(blocking=False):
+            raise AgentPolicyError("Another Chronicle model request is already active")
+        try:
+            response = self.llm.generate(prompt, request_id=request_id, cancel_event=cancel_event)
+        finally:
+            self.runtime.model_request_lock.release()
         if len(response.text) > self.max_proposal_chars:
             raise AgentPolicyError("Model proposal exceeds configured response size")
         try:
