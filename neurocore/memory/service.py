@@ -5,7 +5,6 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from neurocore.core.events import EventBus, SystemEvent
-from neurocore.memory.errors import IdempotencyConflictError, StaleAssociationError
 from neurocore.memory.models import MEMORY_TYPES, MemoryItem, MemoryLink
 from neurocore.storage.sqlite_store import SQLiteStore
 
@@ -122,9 +121,10 @@ class MemoryService:
         self, link_id: str, relation_kind: str, expected_relation_kind: str,
         rationale: str, source: str, operation_id: str, direction_confirmed: bool,
     ) -> MemoryLink:
-        if relation_kind not in self.ASSOCIATION_KINDS:
+        if not isinstance(relation_kind, str) or relation_kind not in self.ASSOCIATION_KINDS:
             raise ValueError(f"Unsupported association kind: {relation_kind!r}")
-        if expected_relation_kind not in self.ASSOCIATION_EXPECTED_KINDS:
+        if (not isinstance(expected_relation_kind, str)
+                or expected_relation_kind not in self.ASSOCIATION_EXPECTED_KINDS):
             raise ValueError(f"Unsupported expected association kind: {expected_relation_kind!r}")
         rationale, source = rationale.strip(), source.strip()
         if not rationale or not source:
