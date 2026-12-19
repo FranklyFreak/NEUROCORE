@@ -41,6 +41,7 @@ class CognitiveCycleTab(QWidget):
         self.pool = QThreadPool(self)
         self._busy = False
         self._last_output_cycle: str | None = None
+        self._last_stream_text = ""
         self._history_ids: tuple[str, ...] = ()
         self._build_ui()
         self.timer = QTimer(self)
@@ -91,6 +92,8 @@ class CognitiveCycleTab(QWidget):
 
         output_group = QGroupBox("Последнее наблюдение модели")
         output_layout = QVBoxLayout(output_group)
+        self.ttft_label = QLabel("TTFT: ещё не измерялось")
+        output_layout.addWidget(self.ttft_label)
         self.output = QPlainTextEdit()
         self.output.setReadOnly(True)
         self.output.setPlaceholderText("Здесь появится только реальный ответ Хроники после запуска цикла.")
@@ -159,7 +162,7 @@ class CognitiveCycleTab(QWidget):
         def completed(health: object) -> None:
             self._busy = False
             self.connection_status.setText(
-                f"Подключено: {health.provider} / {health.model} — {health.details}"
+                f"Подключено: {health.provider} / {health.model} — {health.details}. Тайм-аут генерации: 300 с."
             )
             self.refresh()
 
@@ -227,6 +230,18 @@ class CognitiveCycleTab(QWidget):
             f"Состояние: {state} · циклов в сессии: {snapshot['session_cycles']}/{snapshot['max_cycles']} "
             f"· интервал: {snapshot['interval_seconds']:.0f} с"
         )
+        if snapshot["in_flight"]:
+            ttft = snapshot.get("active_ttft_ms")
+            self.ttft_label.setText(
+                f"TTFT: {ttft} мс" if ttft is not None else "TTFT: ожидание первого токена…"
+            )
+            stream_text = snapshot.get("streaming_text", "")
+            if stream_text != self._last_stream_text:
+                self._last_stream_text = stream_text
+                self.output.setPlainText(stream_text)
+                cursor = self.output.textCursor()
+                cursor.movePosition(cursor.MoveOperation.End)
+                self.output.setTextCursor(cursor)
         connected = self.runtime.chronicle_connected
         self.discover_button.setEnabled(not self._busy)
         self.connect_button.setEnabled(not self._busy and not connected and self.model_combo.count() > 0)
@@ -242,6 +257,8 @@ class CognitiveCycleTab(QWidget):
             self._last_output_cycle = last_result.cycle_id
             if last_result.response_text:
                 self.output.setPlainText(last_result.response_text)
+                self._last_stream_text = last_result.response_text
+                self.ttft_label.setText(f"TTFT: {last_result.ttft_ms} мс · полная генерация: {last_result.duration_ms} мс")
             elif last_result.error:
                 self.output.setPlainText(f"{last_result.status}: {last_result.error}")
             elif last_result.status != "skipped_no_context":
@@ -255,10 +272,14 @@ class CognitiveCycleTab(QWidget):
             for event in events:
                 data = event.get("data") or {}
                 detail = data.get("response_text") or data.get("error") or ""
+                metrics = ""
+                if "ttft_ms" in data:
+                    metrics = f" · TTFT {data.get('ttft_ms')} мс · всего {data.get('duration_ms', 0)} мс"
                 line = (
                     f"{event['occurred_at']} · "
                     f"{ru.event_type(event['event_type'])} · {event['message']}"
                 )
+                line += metrics
                 if detail:
                     line += f" · {str(detail)[:180]}"
                 self.history_list.addItem(QListWidgetItem(line))
