@@ -128,6 +128,8 @@ class RuntimeChronicleTests(unittest.TestCase):
             "llm.llm_service",
             "cognition.cycle_service",
             "conversation.service",
+            "llm.conversation_service",
+            "llm.agent_proposal_service",
             "agent.controller",
         }.issubset(ids))
         self.runtime.registry.validate_dependencies()
