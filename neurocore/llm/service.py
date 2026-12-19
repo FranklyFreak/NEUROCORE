@@ -36,3 +36,7 @@ class LLMService:
             request_id=request_id or str(uuid4()),
         )
         return self.provider.generate(request)
+
+    def cancel(self, request_id: str) -> None:
+        """Request provider-side cancellation; no cognitive state is modified."""
+        self.provider.cancel(request_id)
