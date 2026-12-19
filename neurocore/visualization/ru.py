@@ -78,6 +78,7 @@ EVENT_TYPES = {
     "component.selected": "выбран компонент",
     "memory.created": "создана запись памяти",
     "memory.associated": "создана ассоциация памяти",
+    "memory.association_reclassified": "переклассифицирована ассоциация памяти",
     "memory.updated": "изменена запись памяти",
     "memory.archived": "запись памяти отправлена в архив",
     "concept.created": "создано понятие",
@@ -101,6 +102,8 @@ EVENT_MESSAGES = {
     "NEUROCORE runtime stopped": "Среда выполнения NEUROCORE остановлена.",
     "Создана запись памяти": "Создана запись памяти.",
     "Создана связь между воспоминаниями": "Создана связь между воспоминаниями.",
+    "Создана типизированная связь между воспоминаниями": "Создана типизированная связь между воспоминаниями.",
+    "Переклассифицирована связь памяти": "Переклассифицирована связь памяти.",
     "Запись памяти изменена": "Запись памяти изменена.",
     "Запись памяти перемещена в архив": "Запись памяти перемещена в архив.",
     "Создано понятие": "Создано понятие.",
@@ -120,6 +123,16 @@ EVENT_MESSAGES = {
 
 RELATIONS = {
     "depends_on": "зависит от",
+}
+
+ASSOCIATION_KINDS = {
+    "related_to": "связано с",
+    "supports": "подтверждает",
+    "contradicts": "противоречит",
+    "causes": "вызывает",
+    "precedes": "предшествует",
+    "derived_from": "получено из",
+    "legacy_custom": "старый пользовательский тип",
 }
 
 
@@ -158,3 +171,7 @@ def event_message(event_type_value: str, message: str) -> str:
 
 def memory_type(value: str) -> str:
     return {"episodic": "эпизодическая", "semantic": "семантическая"}.get(value, value)
+
+
+def association_kind(value: str) -> str:
+    return ASSOCIATION_KINDS.get(value, value)
