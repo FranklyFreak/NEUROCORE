@@ -399,6 +399,8 @@ class MigrationTests(unittest.TestCase):
                 self.assertIsNotNone(store._connection.execute(
                     "SELECT 1 FROM sqlite_master WHERE type='table' AND name='goal_status_audit'"
                 ).fetchone())
+                self.assertEqual(store._connection.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+                self.assertEqual(store._connection.execute("PRAGMA foreign_key_check").fetchall(), [])
             finally:
                 store.close()
             backups = list(data_dir.glob("neurocore.sqlite3.pre-migration-v11-*.bak"))
