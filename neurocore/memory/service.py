@@ -104,9 +104,11 @@ class MemoryService:
             raise ValueError("Association rationale and provenance are required")
         if not 0.0 <= strength <= 1.0:
             raise ValueError("Strength must be between 0 and 1")
-        # Validate active records explicitly so callers receive stable KeyError semantics.
-        self.get(source_id)
-        self.get(target_id)
+        # Archived rows still exist and retain their associations; only missing IDs fail.
+        if not self.store.memory_exists(source_id):
+            raise KeyError(source_id)
+        if not self.store.memory_exists(target_id):
+            raise KeyError(target_id)
         link = self.store.create_memory_link(
             link_id=str(uuid4()), source_id=source_id, target_id=target_id,
             relation_kind=relation_kind, rationale=rationale, source=source, strength=strength,
