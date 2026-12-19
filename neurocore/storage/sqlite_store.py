@@ -561,6 +561,13 @@ class SQLiteStore:
             event_date=row["event_date"] if "event_date" in row.keys() else None,
         )
 
+    def memory_exists(self, memory_id: str) -> bool:
+        """Return whether a memory row exists, including archived records."""
+        with self._lock:
+            return self._connection.execute(
+                "SELECT 1 FROM memories WHERE memory_id=?", (memory_id,)
+            ).fetchone() is not None
+
     def get_memory(self, memory_id: str):
         with self._lock:
             row = self._connection.execute(
