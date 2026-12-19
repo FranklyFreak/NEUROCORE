@@ -30,6 +30,7 @@ class LLMService:
     def generate(
         self, user_prompt: str, request_id: str | None = None,
         cancel_event: Event | None = None,
+        on_delta=None,
     ) -> LLMResponse:
         prompt = user_prompt.strip()
         if not prompt:
@@ -56,7 +57,13 @@ class LLMService:
             )
             if cancel_event is not None and cancel_event.is_set():
                 raise LLMServiceCancelled("LLM request cancelled before provider dispatch")
-            return self.provider.generate(request)
+            stream = getattr(self.provider, "generate_stream", None)
+            if callable(stream):
+                return stream(request, on_delta=on_delta)
+            response = self.provider.generate(request)
+            if on_delta is not None and response.text:
+                on_delta(response.text)
+            return response
         finally:
             if prepared and callable(discard):
                 discard(request_id)
