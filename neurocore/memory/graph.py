@@ -24,6 +24,7 @@ class MemoryGraphEdge:
     source_id: str
     target_id: str
     relation_type: str
+    relation_kind: str
     strength: float
 
 
@@ -57,7 +58,7 @@ class MemoryGraphService:
         links = self.memory.links()
         edges = tuple(
             MemoryGraphEdge(link.link_id, link.source_id, link.target_id,
-                            link.relation_type, link.strength)
+                            link.relation_type, link.relation_kind, link.strength)
             for link in links if link.source_id in ids and link.target_id in ids
         )
         return MemoryGraphSnapshot(nodes, edges)
