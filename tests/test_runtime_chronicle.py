@@ -79,10 +79,18 @@ class RuntimeChronicleTests(unittest.TestCase):
         self.assertTrue(health.available)
         self.assertTrue(self.runtime.chronicle_connected)
         self.assertTrue(self.runtime.chronicle_provider.config.enabled)
+        self.assertIs(self.runtime.chronicle_provider.config.think, False)
         self.assertIs(self.runtime.llm.provider, self.runtime.chronicle_provider)
         self.runtime.disconnect_chronicle()
         self.assertFalse(self.runtime.chronicle_connected)
         self.assertFalse(self.runtime.chronicle_provider.config.enabled)
+
+    def test_runtime_exposes_explicit_thinking_mode(self):
+        health = self.runtime.connect_chronicle(
+            "chronicle:latest", endpoint=self.endpoint, think=True,
+        )
+        self.assertTrue(health.available)
+        self.assertIs(self.runtime.chronicle_provider.config.think, True)
 
     def test_missing_model_does_not_change_runtime_connection_state(self):
         with self.assertRaises(ProviderUnavailableError):
