@@ -12,7 +12,7 @@ from neurocore.core.events import SystemEvent
 
 
 class SQLiteStore:
-    SCHEMA_VERSION = 10
+    SCHEMA_VERSION = 11
 
     def __init__(self, database_path: Path) -> None:
         self.database_path = Path(database_path)
@@ -301,7 +301,12 @@ class SQLiteStore:
             self._apply_migrations()
 
     def _apply_migrations(self) -> None:
-        migrations = {8: self._migrate_7_to_8, 9: self._migrate_8_to_9, 10: self._migrate_9_to_10}
+        migrations = {
+            8: self._migrate_7_to_8,
+            9: self._migrate_8_to_9,
+            10: self._migrate_9_to_10,
+            11: self._migrate_10_to_11,
+        }
         row = self._connection.execute(
             "SELECT value FROM metadata WHERE key='schema_version'"
         ).fetchone()
@@ -312,6 +317,7 @@ class SQLiteStore:
             if migration is None:
                 raise RuntimeError(f"Отсутствует миграция схемы {version} → {target}")
             try:
+                self._create_migration_backup(version)
                 self._connection.execute("BEGIN IMMEDIATE")
                 migration()
                 self._connection.execute(
@@ -322,6 +328,40 @@ class SQLiteStore:
                 self._connection.rollback()
                 raise
             version = target
+
+    def _create_migration_backup(self, source_version: int) -> Path:
+        """Create and verify an independent online backup before one migration step."""
+        from datetime import datetime, timezone
+
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+        backup_path = self.database_path.with_name(
+            f"{self.database_path.name}.pre-migration-v{source_version}-{stamp}.bak"
+        )
+        backup = sqlite3.connect(backup_path)
+        try:
+            self._connection.backup(backup)
+            backup.commit()
+            integrity = backup.execute("PRAGMA integrity_check").fetchone()[0]
+            if integrity != "ok":
+                raise RuntimeError(
+                    f"Резервная копия schema {source_version} не прошла integrity_check: {integrity}"
+                )
+            foreign_key_errors = backup.execute("PRAGMA foreign_key_check").fetchall()
+            if foreign_key_errors:
+                raise RuntimeError(
+                    f"Резервная копия schema {source_version} не прошла foreign_key_check: "
+                    f"{foreign_key_errors[:5]}"
+                )
+        except Exception:
+            backup.close()
+            try:
+                backup_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
+        else:
+            backup.close()
+        return backup_path
 
     def _migrate_7_to_8(self) -> None:
         from datetime import datetime, timezone
@@ -337,6 +377,74 @@ class SQLiteStore:
             "INSERT OR IGNORE INTO schema_migrations(version, applied_at, description) "
             "VALUES(8, ?, ?)",
             (datetime.now(timezone.utc).isoformat(), "Introduce sequential migration ledger"),
+        )
+
+    def _migrate_10_to_11(self) -> None:
+        """Add conservative typed-association classification without rewriting legacy data."""
+        self._connection.execute(
+            """ALTER TABLE memory_links
+               ADD COLUMN relation_kind TEXT NOT NULL DEFAULT 'legacy_custom'
+               CHECK(relation_kind IN (
+                   'related_to','supports','contradicts','causes','precedes',
+                   'derived_from','legacy_custom'
+               ))"""
+        )
+        self._connection.execute(
+            "UPDATE memory_links SET relation_kind='legacy_custom'"
+        )
+        self._connection.execute(
+            """CREATE UNIQUE INDEX uq_memory_links_typed_directed
+               ON memory_links(source_id, target_id, relation_kind)
+               WHERE relation_kind IN ('supports','causes','precedes','derived_from')"""
+        )
+        self._connection.execute(
+            """CREATE UNIQUE INDEX uq_memory_links_typed_symmetric
+               ON memory_links(
+                   CASE WHEN source_id < target_id THEN source_id ELSE target_id END,
+                   CASE WHEN source_id < target_id THEN target_id ELSE source_id END,
+                   relation_kind
+               )
+               WHERE relation_kind IN ('related_to','contradicts')"""
+        )
+        self._connection.execute(
+            """CREATE TRIGGER trg_memory_links_no_legacy_insert
+               BEFORE INSERT ON memory_links
+               WHEN NEW.relation_kind='legacy_custom'
+               BEGIN
+                   SELECT RAISE(ABORT, 'legacy_custom is reserved for migration');
+               END"""
+        )
+        self._connection.execute(
+            """CREATE TRIGGER trg_memory_links_no_typed_to_legacy
+               BEFORE UPDATE OF relation_kind ON memory_links
+               WHEN OLD.relation_kind <> 'legacy_custom'
+                    AND NEW.relation_kind='legacy_custom'
+               BEGIN
+                   SELECT RAISE(ABORT, 'typed associations cannot become legacy_custom');
+               END"""
+        )
+        from datetime import datetime, timezone
+        self._connection.execute(
+            "INSERT INTO schema_migrations(version, applied_at, description) VALUES(11, ?, ?)",
+            (datetime.now(timezone.utc).isoformat(),
+             "Add typed memory association kinds and reclassification audit contract"),
+        )
+        self._connection.execute(
+            """CREATE TABLE memory_link_reclassification_audit (
+                audit_id TEXT PRIMARY KEY,
+                operation_id TEXT NOT NULL UNIQUE,
+                link_id TEXT NOT NULL REFERENCES memory_links(link_id),
+                previous_relation_kind TEXT NOT NULL,
+                new_relation_kind TEXT NOT NULL,
+                actor TEXT NOT NULL,
+                rationale TEXT NOT NULL,
+                direction_confirmed INTEGER NOT NULL CHECK(direction_confirmed=1),
+                occurred_at TEXT NOT NULL
+            )"""
+        )
+        self._connection.execute(
+            """CREATE INDEX idx_memory_link_reclassification_audit_link
+               ON memory_link_reclassification_audit(link_id, occurred_at, audit_id)"""
         )
 
     def save_component(self, component: ComponentDescriptor) -> None:
