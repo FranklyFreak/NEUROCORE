@@ -30,6 +30,7 @@ class AttentionTab(QWidget):
         self.clear_button = QPushButton("Снять текущий контекст")
         self.recompute_button = QPushButton("Пересчитать внимание")
         self.select_button.clicked.connect(self._select_context)
+        self.context_combo.currentIndexChanged.connect(self._update_controls)
         self.clear_button.clicked.connect(self._clear_context)
         self.recompute_button.clicked.connect(self._recompute)
         controls.addWidget(QLabel("Активный контекст:"))
@@ -78,6 +79,7 @@ class AttentionTab(QWidget):
             if index >= 0:
                 self.context_combo.setCurrentIndex(index)
         self.context_combo.blockSignals(False)
+        self._update_controls()
 
         self.candidate_list.clear()
         self.decision_list.clear()
@@ -122,6 +124,12 @@ class AttentionTab(QWidget):
                 f"{decision['selected_item_id'] or 'пустой фокус'}"
             )
             self.decision_list.addItem(label)
+
+    def _update_controls(self, *_args) -> None:
+        self.select_button.setEnabled(self.context_combo.currentData() is not None)
+        current = self.runtime.working_memory.get_current_context()
+        self.clear_button.setEnabled(current is not None)
+        self.recompute_button.setEnabled(current is not None)
 
     def _show_candidate(self, current, previous=None) -> None:
         if current is None:
