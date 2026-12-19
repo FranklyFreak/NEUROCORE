@@ -239,6 +239,11 @@ class GoalServiceTests(unittest.TestCase):
         )
         with self.assertRaises(ValueError):
             self.runtime.tasks.assign_goal(task.task_id, goal.goal_id, "user:explicit")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.runtime.store._connection.execute(
+                "UPDATE tasks SET goal_id=? WHERE task_id=?", (goal.goal_id, task.task_id)
+            )
+        self.runtime.store._connection.rollback()
         self.assertIsNone(self.runtime.tasks.get_task(task.task_id).goal_id)
 
     def test_task_goal_can_be_reassigned_and_explicitly_unassigned(self):
