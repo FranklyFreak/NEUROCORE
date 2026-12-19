@@ -153,9 +153,12 @@ class WorkingMemoryTests(unittest.TestCase):
         self.assertEqual(evicted.content, "Первый элемент")
         self.assertEqual(incoming.status, "active")
         self.assertEqual(self.runtime.working_memory.get_item(second.item_id).status, "active")
-        audit = self.runtime.working_memory.add_operations(self.context.context_id)
-        self.assertEqual(audit[0]["decision"], "capacity_eviction")
-        self.assertEqual(audit[0]["evicted_item_id"], first.item_id)
+        audit = next(
+            row for row in self.runtime.working_memory.add_operations(self.context.context_id)
+            if row["operation_id"] == "capacity-op-3"
+        )
+        self.assertEqual(audit["decision"], "capacity_eviction")
+        self.assertEqual(audit["evicted_item_id"], first.item_id)
         with self.assertRaisesRegex(ValueError, "не значимее"):
             self.runtime.working_memory.add_text(
                 self.context.context_id, "Слабый входящий элемент", "test:user", priority=0.1,
