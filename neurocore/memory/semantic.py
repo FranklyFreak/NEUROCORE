@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import hashlib
 import math
+
+import numpy as np
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Protocol, Sequence
@@ -210,6 +212,11 @@ class SemanticMemoryService:
         if update_index:
             self.index_pending()
         query_vector = self.provider.embed_query(query)
+        query_vector_array = np.asarray(query_vector, dtype=np.float64)
+        if query_vector_array.ndim != 1 or query_vector_array.size == 0:
+            raise ValueError("Embedding provider returned an invalid query vector")
+        if not np.isfinite(query_vector_array).all():
+            raise ValueError("Embedding provider returned a non-finite query vector")
         results: list[SemanticSearchResult] = []
         after_memory_id = None
         while True:
@@ -225,10 +232,21 @@ class SemanticMemoryService:
                 memory = row["memory"]
                 if self._content_hash(memory) != row["content_hash"]:
                     continue
-                vector = row["vector"]
-                if len(vector) != len(query_vector):
+                vector_json = row["vector_json"]
+                if (
+                    not isinstance(vector_json, str)
+                    or not vector_json.startswith("[")
+                    or not vector_json.endswith("]")
+                ):
                     continue
-                score = sum(left * right for left, right in zip(query_vector, vector))
+                vector = np.fromstring(vector_json[1:-1], sep=",", dtype=np.float64)
+                if (
+                    vector.size != row["dimensions"]
+                    or vector.size != query_vector_array.size
+                    or not np.isfinite(vector).all()
+                ):
+                    continue
+                score = float(np.dot(query_vector_array, vector))
                 if min_score is not None and score < min_score:
                     continue
                 candidate = SemanticSearchResult(memory, score)

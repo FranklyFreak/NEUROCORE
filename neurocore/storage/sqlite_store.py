@@ -1772,7 +1772,7 @@ class SQLiteStore:
                 "memory": self._memory_from_row(row),
                 "content_hash": row["embedding_content_hash"],
                 "dimensions": row["embedding_dimensions"],
-                "vector": json.loads(row["embedding_vector_json"]),
+                "vector_json": row["embedding_vector_json"],
             }
             for row in rows
         ]
