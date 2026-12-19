@@ -113,6 +113,44 @@ class CognitiveCycleTests(unittest.TestCase):
             for event in self.cycle.history()
         ))
 
+    def test_clear_history_deletes_only_cycle_events_and_preserves_cognitive_data(self):
+        context = self._select_real_context()
+        memory = self.runtime.memory.create(
+            memory_type="semantic", content="Сохранённое знание", source="test:user",
+        )
+        self.runtime.emit("test.unrelated_event", "test.component", "Оставить это событие", {})
+        result = self.cycle.run_once()
+        self.assertEqual(result.status, "completed")
+        self.assertGreater(len(self.cycle.history()), 0)
+
+        deleted = self.cycle.clear_history()
+
+        self.assertGreater(deleted, 0)
+        self.assertEqual(self.cycle.history(), [])
+        remaining = self.runtime.store.recent_events(1000)
+        self.assertTrue(any(event["event_type"] == "test.unrelated_event" for event in remaining))
+        self.assertEqual(self.runtime.memory.get(memory.memory_id).content, "Сохранённое знание")
+        self.assertEqual(self.runtime.working_memory.get_current_context().context_id, context.context_id)
+
+    def test_clear_history_is_rejected_while_cycle_is_running(self):
+        self._select_real_context()
+        blocking = FakeProvider(block=True)
+        llm = LLMService(
+            blocking, CognitiveContextBuilder(self.runtime),
+            system_prompt="Пассивный тестовый слой.",
+        )
+        cycle = CognitiveCycleService(self.runtime, llm, self.runtime.event_bus)
+        worker = threading.Thread(target=cycle.run_once)
+        worker.start()
+        try:
+            self.assertTrue(blocking.started.wait(timeout=2))
+            with self.assertRaises(CycleBusyError):
+                cycle.clear_history()
+            self.assertTrue(cycle.stop(wait=True, timeout=2))
+        finally:
+            worker.join(timeout=2)
+            cycle.close()
+
     def test_scheduler_stops_at_cycle_budget(self):
         self._select_real_context()
         self.cycle.start()
