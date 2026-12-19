@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from neurocore.core.events import EventBus, SystemEvent
+from neurocore.memory.errors import IdempotencyConflictError, StaleAssociationError
 from neurocore.memory.models import MEMORY_TYPES, MemoryItem, MemoryLink
 from neurocore.storage.sqlite_store import SQLiteStore
 
@@ -85,27 +86,74 @@ class MemoryService:
     def audit(self, memory_id: str) -> list[dict[str, Any]]:
         return self.store.memory_audit(memory_id)
 
-    def associate(self, source_id: str, target_id: str, relation_type: str,
+    ASSOCIATION_KINDS = frozenset({
+        "related_to", "supports", "contradicts", "causes", "precedes", "derived_from",
+    })
+    ASSOCIATION_EXPECTED_KINDS = ASSOCIATION_KINDS | {"legacy_custom"}
+
+    def associate(self, source_id: str, target_id: str, relation_kind: str,
                   rationale: str, source: str, strength: float = 1.0) -> MemoryLink:
-        relation_type, rationale, source = relation_type.strip(), rationale.strip(), source.strip()
+        rationale, source = rationale.strip(), source.strip()
         if source_id == target_id:
             raise ValueError("A memory cannot be associated with itself")
-        if not relation_type or not rationale or not source:
-            raise ValueError("Relation type, rationale and provenance are required")
+        if not isinstance(relation_kind, str) or relation_kind not in self.ASSOCIATION_KINDS:
+            raise ValueError(
+                f"Unsupported association kind: {relation_kind!r}; "
+                f"allowed: {', '.join(sorted(self.ASSOCIATION_KINDS))}"
+            )
+        if not rationale or not source:
+            raise ValueError("Association rationale and provenance are required")
         if not 0.0 <= strength <= 1.0:
             raise ValueError("Strength must be between 0 and 1")
+        # Validate active records explicitly so callers receive stable KeyError semantics.
+        self.get(source_id)
+        self.get(target_id)
         link = self.store.create_memory_link(
             link_id=str(uuid4()), source_id=source_id, target_id=target_id,
-            relation_type=relation_type, rationale=rationale, source=source, strength=strength,
+            relation_kind=relation_kind, rationale=rationale, source=source, strength=strength,
         )
-        self._emit("memory.associated", link.link_id, "Создана связь между воспоминаниями", {
+        self._emit("memory.associated", link.link_id, "Создана типизированная связь между воспоминаниями", {
             "source_id": source_id, "target_id": target_id,
-            "relation_type": relation_type, "source": source,
+            "relation_kind": relation_kind, "source": source,
         })
+        return link
+
+    def reclassify_association(
+        self, link_id: str, relation_kind: str, expected_relation_kind: str,
+        rationale: str, source: str, operation_id: str, direction_confirmed: bool,
+    ) -> MemoryLink:
+        if relation_kind not in self.ASSOCIATION_KINDS:
+            raise ValueError(f"Unsupported association kind: {relation_kind!r}")
+        if expected_relation_kind not in self.ASSOCIATION_EXPECTED_KINDS:
+            raise ValueError(f"Unsupported expected association kind: {expected_relation_kind!r}")
+        rationale, source = rationale.strip(), source.strip()
+        if not rationale or not source:
+            raise ValueError("Reclassification rationale and source are required")
+        if direction_confirmed is not True:
+            raise ValueError("Direction must be explicitly confirmed")
+        try:
+            operation_id = str(UUID(operation_id))
+        except (TypeError, ValueError, AttributeError) as exc:
+            raise ValueError("operation_id must be a UUID") from exc
+        link = self.store.reclassify_memory_link(
+            link_id=link_id, relation_kind=relation_kind,
+            expected_relation_kind=expected_relation_kind, rationale=rationale,
+            actor=source, operation_id=operation_id, direction_confirmed=True,
+            audit_id=str(uuid4()),
+        )
+        self._emit("memory.association_reclassified", link.link_id,
+                   "Переклассифицирована связь памяти", {
+                       "relation_kind": link.relation_kind,
+                       "expected_relation_kind": expected_relation_kind,
+                       "actor": source, "operation_id": operation_id,
+                   })
         return link
 
     def links(self, memory_id: str | None = None) -> list[MemoryLink]:
         return self.store.memory_links(memory_id)
+
+    def association_audit(self, link_id: str) -> list[dict[str, Any]]:
+        return self.store.memory_link_reclassification_audit(link_id)
 
     def _emit(self, event_type: str, source_id: str, message: str, data: dict[str, Any]) -> None:
         self.event_bus.publish(SystemEvent.create(event_type, source_id, message, data))
