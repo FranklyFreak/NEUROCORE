@@ -68,12 +68,13 @@ class GoalServiceTests(unittest.TestCase):
 
     def test_sql_constraints_prevent_self_parent_and_reparenting(self):
         goal = self.runtime.goals.create_goal("Stable parent", "test:user")
+        self_parent_id = str(uuid4())
         with self.assertRaises(sqlite3.IntegrityError):
             self.runtime.store._connection.execute(
                 """INSERT INTO goals(
                     goal_id,title,status,parent_goal_id,source,created_at,updated_at,metadata_json
                 ) VALUES(?,?,'pending',?,?,datetime('now'),datetime('now'),'{}')""",
-                (str(uuid4()), "Self", "unused-parent"),
+                (self_parent_id, "Self", self_parent_id, "test:sql"),
             )
         child = self.runtime.goals.create_goal(
             "Child", "test:user", parent_goal_id=goal.goal_id,
@@ -86,9 +87,13 @@ class GoalServiceTests(unittest.TestCase):
     def test_terminal_parent_is_blocked_by_nonterminal_child_without_cascade(self):
         parent = self.create_active_goal("Parent")
         child = self.runtime.goals.create_goal("Child", "test:user", parent_goal_id=parent.goal_id)
-        with self.assertRaises(sqlite3.IntegrityError):
+        with self.assertRaisesRegex(ValueError, "дочерние цели"):
             self.runtime.goals.complete(
                 parent.goal_id, "test:user", "Finish parent", str(uuid4()), "active"
+            )
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.runtime.store._connection.execute(
+                "UPDATE goals SET status='completed' WHERE goal_id=?", (parent.goal_id,)
             )
         self.assertEqual(self.runtime.goals.get_goal(parent.goal_id).status, "active")
         self.assertEqual(self.runtime.goals.get_goal(child.goal_id).status, "pending")
