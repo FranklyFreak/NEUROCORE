@@ -12,7 +12,7 @@ from neurocore.core.events import SystemEvent
 
 
 class SQLiteStore:
-    SCHEMA_VERSION = 13
+    SCHEMA_VERSION = 14
 
     def __init__(self, database_path: Path) -> None:
         self.database_path = Path(database_path)
@@ -308,6 +308,7 @@ class SQLiteStore:
             11: self._migrate_10_to_11,
             12: self._migrate_11_to_12,
             13: self._migrate_12_to_13,
+            14: self._migrate_13_to_14,
         }
         row = self._connection.execute(
             "SELECT value FROM metadata WHERE key='schema_version'"
@@ -705,6 +706,209 @@ class SQLiteStore:
             "INSERT INTO schema_migrations(version, applied_at, description) VALUES(13, ?, ?)",
             (datetime.now(timezone.utc).isoformat(),
              "Add current working context, focus provenance and attention decision journal"),
+        )
+
+    def _migrate_13_to_14(self) -> None:
+        """Add terminal evicted items and idempotent working-memory add audit."""
+        from datetime import datetime, timezone
+
+        self._connection.execute(
+            """CREATE TABLE working_items_v14 (
+                item_id TEXT PRIMARY KEY,
+                context_id TEXT NOT NULL REFERENCES working_contexts(context_id) ON DELETE CASCADE,
+                item_type TEXT NOT NULL CHECK(item_type IN ('text','memory_reference')),
+                content TEXT NOT NULL,
+                source TEXT NOT NULL,
+                memory_id TEXT REFERENCES memories(memory_id),
+                priority REAL NOT NULL CHECK(priority >= 0.0 AND priority <= 1.0),
+                focused INTEGER NOT NULL DEFAULT 0 CHECK(focused IN (0,1)),
+                status TEXT NOT NULL CHECK(status IN ('active','removed','evicted')),
+                position INTEGER NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                metadata_json TEXT NOT NULL,
+                focus_source TEXT CHECK(focus_source IS NULL OR focus_source IN ('manual','automatic','legacy')),
+                evicted_at TEXT,
+                eviction_reason TEXT,
+                eviction_source TEXT,
+                eviction_operation_id TEXT,
+                CHECK((item_type='memory_reference' AND memory_id IS NOT NULL) OR
+                      (item_type='text' AND memory_id IS NULL)),
+                CHECK((focused=1 AND focus_source IS NOT NULL) OR
+                      (focused=0 AND focus_source IS NULL)),
+                CHECK(
+                    (status='evicted' AND evicted_at IS NOT NULL
+                     AND length(trim(eviction_reason))>0
+                     AND length(trim(eviction_source))>0
+                     AND length(trim(eviction_operation_id))>0)
+                    OR
+                    (status<>'evicted' AND evicted_at IS NULL
+                     AND eviction_reason IS NULL
+                     AND eviction_source IS NULL
+                     AND eviction_operation_id IS NULL)
+                )
+            )"""
+        )
+        self._connection.execute(
+            """INSERT INTO working_items_v14(
+                item_id,context_id,item_type,content,source,memory_id,priority,focused,status,
+                position,created_at,updated_at,metadata_json,focus_source,
+                evicted_at,eviction_reason,eviction_source,eviction_operation_id
+            )
+            SELECT item_id,context_id,item_type,content,source,memory_id,priority,focused,status,
+                   position,created_at,updated_at,metadata_json,focus_source,
+                   NULL,NULL,NULL,NULL
+            FROM working_items"""
+        )
+        self._connection.execute(
+            """CREATE TABLE working_routes_v14 (
+                route_id TEXT PRIMARY KEY,
+                item_id TEXT NOT NULL REFERENCES working_items_v14(item_id),
+                destination_component_id TEXT NOT NULL REFERENCES components(component_id),
+                rationale TEXT NOT NULL,
+                event_id TEXT NOT NULL UNIQUE,
+                status TEXT NOT NULL CHECK(status IN ('pending','emitted','failed')),
+                created_at TEXT NOT NULL
+            )"""
+        )
+        self._connection.execute(
+            """INSERT INTO working_routes_v14(
+                route_id,item_id,destination_component_id,rationale,event_id,status,created_at
+            )
+            SELECT route_id,item_id,destination_component_id,rationale,event_id,status,created_at
+            FROM working_routes"""
+        )
+        self._connection.execute(
+            """CREATE TABLE attention_decisions_v14 (
+                decision_id TEXT PRIMARY KEY,
+                context_id TEXT NOT NULL REFERENCES working_contexts(context_id) ON DELETE RESTRICT,
+                selected_item_id TEXT REFERENCES working_items_v14(item_id) ON DELETE RESTRICT,
+                decision_source TEXT NOT NULL CHECK(decision_source IN ('explicit_recompute','state_change')),
+                reason TEXT NOT NULL,
+                candidates_json TEXT NOT NULL,
+                occurred_at TEXT NOT NULL
+            )"""
+        )
+        self._connection.execute(
+            """INSERT INTO attention_decisions_v14(
+                decision_id,context_id,selected_item_id,decision_source,reason,candidates_json,occurred_at
+            )
+            SELECT decision_id,context_id,selected_item_id,decision_source,reason,candidates_json,occurred_at
+            FROM attention_decisions"""
+        )
+        self._connection.execute("DROP TABLE working_routes")
+        self._connection.execute("DROP TABLE attention_decisions")
+        self._connection.execute("DROP TABLE working_items")
+        self._connection.execute("ALTER TABLE working_items_v14 RENAME TO working_items")
+        self._connection.execute("ALTER TABLE working_routes_v14 RENAME TO working_routes")
+        self._connection.execute("ALTER TABLE attention_decisions_v14 RENAME TO attention_decisions")
+        self._connection.execute(
+            "CREATE INDEX idx_working_items_context ON working_items(context_id,status,position)"
+        )
+        self._connection.execute(
+            "CREATE UNIQUE INDEX idx_working_items_one_focus ON working_items(context_id) "
+            "WHERE focused=1 AND status='active'"
+        )
+        self._connection.execute(
+            "CREATE INDEX idx_working_routes_item ON working_routes(item_id,created_at DESC)"
+        )
+        self._connection.execute(
+            "CREATE INDEX idx_attention_decisions_context ON attention_decisions(context_id,occurred_at DESC)"
+        )
+        self._connection.execute(
+            """CREATE TRIGGER trg_working_items_focus_source_insert
+               BEFORE INSERT ON working_items
+               WHEN (NEW.focused=1 AND NEW.focus_source IS NULL)
+                    OR (NEW.focused=0 AND NEW.focus_source IS NOT NULL)
+               BEGIN
+                   SELECT RAISE(ABORT, 'working item focus source mismatch');
+               END"""
+        )
+        self._connection.execute(
+            """CREATE TRIGGER trg_working_items_focus_source_update
+               BEFORE UPDATE OF focused,focus_source ON working_items
+               WHEN (NEW.focused=1 AND NEW.focus_source IS NULL)
+                    OR (NEW.focused=0 AND NEW.focus_source IS NOT NULL)
+               BEGIN
+                   SELECT RAISE(ABORT, 'working item focus source mismatch');
+               END"""
+        )
+        self._connection.execute(
+            """CREATE TRIGGER trg_working_items_eviction_insert
+               BEFORE INSERT ON working_items
+               WHEN NEW.status='evicted'
+               BEGIN
+                   SELECT RAISE(ABORT, 'evicted items must be created through an audited eviction');
+               END"""
+        )
+        self._connection.execute(
+            """CREATE TRIGGER trg_working_items_eviction_terminal
+               BEFORE UPDATE OF status,evicted_at,eviction_reason,eviction_source,eviction_operation_id
+               ON working_items
+               WHEN (OLD.status='evicted' AND (
+                        NEW.status<>'evicted'
+                        OR NEW.evicted_at IS NOT OLD.evicted_at
+                        OR NEW.eviction_reason IS NOT OLD.eviction_reason
+                        OR NEW.eviction_source IS NOT OLD.eviction_source
+                        OR NEW.eviction_operation_id IS NOT OLD.eviction_operation_id
+                    ))
+                    OR (NEW.status='evicted' AND OLD.status<>'active')
+               BEGIN
+                   SELECT RAISE(ABORT, 'evicted item status and provenance are terminal');
+               END"""
+        )
+        self._connection.execute(
+            """CREATE TRIGGER trg_attention_decisions_immutable_update
+               BEFORE UPDATE ON attention_decisions
+               BEGIN
+                   SELECT RAISE(ABORT, 'attention decisions are append-only');
+               END"""
+        )
+        self._connection.execute(
+            """CREATE TRIGGER trg_attention_decisions_immutable_delete
+               BEFORE DELETE ON attention_decisions
+               BEGIN
+                   SELECT RAISE(ABORT, 'attention decisions are append-only');
+               END"""
+        )
+        self._connection.execute(
+            """CREATE TABLE working_item_add_audit (
+                operation_id TEXT PRIMARY KEY,
+                item_id TEXT NOT NULL UNIQUE REFERENCES working_items(item_id) ON DELETE RESTRICT,
+                context_id TEXT NOT NULL REFERENCES working_contexts(context_id) ON DELETE RESTRICT,
+                evicted_item_id TEXT REFERENCES working_items(item_id) ON DELETE RESTRICT,
+                source TEXT NOT NULL,
+                event_id TEXT NOT NULL UNIQUE,
+                payload_json TEXT NOT NULL,
+                decision_json TEXT NOT NULL,
+                decision TEXT NOT NULL CHECK(decision IN ('capacity_available','capacity_eviction')),
+                occurred_at TEXT NOT NULL,
+                CHECK((decision='capacity_eviction' AND evicted_item_id IS NOT NULL)
+                      OR (decision='capacity_available' AND evicted_item_id IS NULL))
+            )"""
+        )
+        self._connection.execute(
+            "CREATE INDEX idx_working_item_add_audit_context "
+            "ON working_item_add_audit(context_id,occurred_at DESC)"
+        )
+        self._connection.execute(
+            """CREATE TRIGGER trg_working_item_add_audit_immutable_update
+               BEFORE UPDATE ON working_item_add_audit
+               BEGIN
+                   SELECT RAISE(ABORT, 'working item add audit is append-only');
+               END"""
+        )
+        self._connection.execute(
+            """CREATE TRIGGER trg_working_item_add_audit_immutable_delete
+               BEFORE DELETE ON working_item_add_audit
+               BEGIN
+                   SELECT RAISE(ABORT, 'working item add audit is append-only');
+               END"""
+        )
+        self._connection.execute(
+            "INSERT INTO schema_migrations(version, applied_at, description) VALUES(14, ?, ?)",
+            (datetime.now(timezone.utc).isoformat(),
+             "Add audited, idempotent capacity eviction to working memory"),
         )
 
     def save_component(self, component: ComponentDescriptor) -> None:
