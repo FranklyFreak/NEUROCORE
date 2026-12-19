@@ -58,6 +58,38 @@ class AgentController:
         "concept.add_alias", "concept.link_memory", "concept.relate",
         "consolidation.review_candidate",
     }
+    ACTION_GUIDE = {
+        "goal.create": {"title": "string", "description": "string?", "desired_outcome": "string?", "parent_goal_id": "UUID?"},
+        "goal.update": {"goal_id": "UUID", "title": "string?", "description": "string?", "desired_outcome": "string?"},
+        "goal.transition": {"goal_id": "UUID", "transition": "activate|pause|resume|complete|cancel", "expected_status": "pending|active|paused", "rationale": "string"},
+        "task.create": {"title": "string", "description": "string?", "priority": "0..1?"},
+        "task.transition": {"task_id": "UUID", "transition": "activate|interrupt|resume|complete|cancel", "reason": "string for interrupt"},
+        "task.assign_goal": {"task_id": "UUID", "goal_id": "UUID"},
+        "task.unassign_goal": {"task_id": "UUID"},
+        "task.attach_context": {"task_id": "UUID", "context_id": "UUID"},
+        "task.detach_context": {"context_id": "UUID"},
+        "working_memory.add_text": {"context_id": "UUID", "content": "string", "priority": "0..1?"},
+        "working_memory.add_memory_reference": {"context_id": "UUID", "memory_id": "UUID", "priority": "0..1?"},
+        "working_memory.select_context": {"context_id": "UUID"},
+        "working_memory.set_priority": {"item_id": "UUID", "priority": "0..1"},
+        "working_memory.set_context_status": {"context_id": "UUID", "status": "active|paused|closed"},
+        "working_memory.clear_focus": {"context_id": "current context UUID"},
+        "working_memory.remove_item": {"item_id": "UUID in current context"},
+        "working_memory.route_item": {"item_id": "UUID", "destination_component_id": "registered component ID", "rationale": "string"},
+        "memory.create": {"memory_type": "semantic|episodic", "content": "confirmed fact/event", "tags": "string[]?"},
+        "memory.update": {"memory_id": "UUID", "memory_type": "semantic|episodic", "content": "string", "tags": "string[]?", "event_date": "ISO-8601?"},
+        "memory.archive": {"memory_id": "UUID"},
+        "memory.associate": {"source_id": "memory UUID", "target_id": "memory UUID", "relation_kind": "related_to|supports|contradicts|causes|precedes|derived_from", "rationale": "string", "strength": "0..1?"},
+        "memory.reclassify_association": {"link_id": "UUID", "relation_kind": "supported type", "expected_relation_kind": "current type", "rationale": "string"},
+        "concept.create": {"canonical_name": "string", "description": "string?"},
+        "concept.add_alias": {"concept_id": "UUID", "alias": "string", "rationale": "string"},
+        "concept.link_memory": {"memory_id": "UUID", "concept_id": "UUID", "relation_type": "mentions|describes|evidence_for|contradicts", "rationale": "string"},
+        "concept.relate": {"source_concept_id": "UUID", "target_concept_id": "UUID", "relation_type": "is_a|instance_of|part_of|related_to|causes|precedes|supports|contradicts", "rationale": "string"},
+        "attention.recompute": {},
+        "consolidation.extract_candidates": {},
+        "consolidation.analyze_candidates": {},
+        "consolidation.review_candidate": {"candidate_id": "UUID", "decision": "accepted|rejected|deferred"},
+    }
     ACTION_LABELS = {
         "goal.create": "Создавать цели",
         "goal.update": "Изменять существующие цели",
@@ -200,6 +232,7 @@ class AgentController:
             "\"expected_effect\": string, \"risk\": \"low\"|\"medium\"|\"high\"}. "
             f"Разрешённые action_type: {', '.join(sorted(self.ACTIONS))}. "
             f"Всегда требующие подтверждения действия: {', '.join(sorted(self.ALWAYS_CONFIRM_ACTIONS))}. "
+            f"Схемы аргументов: {json.dumps(self.ACTION_GUIDE, ensure_ascii=False, sort_keys=True)}. "
             "Создавай только одно действие за предложение. Для переходов статуса указывай ожидаемый текущий статус. "
             "Для связей всегда указывай основание. Маршрутизация означает только публикацию запроса, не подтверждение обработки. "
             "Если действие не требуется или фактов недостаточно, верни "
@@ -367,7 +400,9 @@ class AgentController:
         if action_type == "task.transition":
             if args["transition"] not in {"activate", "interrupt", "resume", "complete", "cancel"}:
                 raise AgentPolicyError("Unsupported task transition")
-            if args["transition"] == "interrupt" and not args.get("reason", "").strip():
+            if args["transition"] == "interrupt" and (
+                not isinstance(args.get("reason"), str) or not args["reason"].strip()
+            ):
                 raise AgentPolicyError("Task interruption requires a reason")
         if action_type == "working_memory.set_context_status" and args["status"] not in {"active", "paused", "closed"}:
             raise AgentPolicyError("Unsupported working-context status")
