@@ -257,14 +257,14 @@ class MigrationTests(unittest.TestCase):
                     store._connection.execute(
                         "SELECT value FROM metadata WHERE key='schema_version'"
                     ).fetchone()[0],
-                    "13",
+                    "14",
                 )
                 self.assertEqual(store.get_memory(memory_id).content, "Сохраняемая запись")
                 self.assertEqual(store.get_working_context(context_id)["name"], "Старый контекст")
                 self.assertEqual(store.get_working_item(item_id)["content"], "Старый рабочий элемент")
                 self.assertEqual(
                     store._connection.execute(
-                        "SELECT COUNT(*) FROM schema_migrations WHERE version IN (8,9,10,11,12,13)"
+                        "SELECT COUNT(*) FROM schema_migrations WHERE version IN (8,9,10,11,12,13,14)"
                     ).fetchone()[0],
                     6,
                 )
@@ -295,7 +295,7 @@ class MigrationTests(unittest.TestCase):
                 backup.close()
 
             # Each sequential migration has its own verified pre-step checkpoint.
-            for version in (10, 11, 12):
+            for version in (10, 11, 12, 13):
                 step_backups = list(data_dir.glob(
                     f"neurocore.sqlite3.pre-migration-v{version}-*.bak"
                 ))
@@ -315,7 +315,7 @@ class MigrationTests(unittest.TestCase):
             reopened = SQLiteStore(path)
             reopened.close()
             self.assertEqual(
-                len(list(data_dir.glob("neurocore.sqlite3.pre-migration-*.bak"))), 4
+                len(list(data_dir.glob("neurocore.sqlite3.pre-migration-*.bak"))), 5
             )
 
     def test_failed_migration_rolls_back_schema_and_version(self):
