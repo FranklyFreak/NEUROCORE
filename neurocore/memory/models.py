@@ -31,3 +31,5 @@ class MemoryLink:
     source: str
     strength: float
     relation_kind: str
+    confirmed_use_count: int = 0
+    last_confirmed_use_at: str | None = None
