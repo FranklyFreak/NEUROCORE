@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal
 from PySide6.QtWidgets import (
-    QHBoxLayout, QLabel, QMessageBox, QPlainTextEdit, QPushButton,
+    QCheckBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QMessageBox, QPlainTextEdit, QPushButton,
     QVBoxLayout, QWidget,
 )
 
@@ -67,6 +67,34 @@ class ChronicleChatTab(QWidget):
         self.status = QLabel("Чат с Хроникой. История диалога отделена от долговременной памяти.")
         self.status.setWordWrap(True)
         root.addWidget(self.status)
+        permissions = QGroupBox("Автономные полномочия Хроники")
+        permission_layout = QVBoxLayout(permissions)
+        permission_note = QLabel(
+            "По умолчанию всё выключено. Разрешения действуют только до закрытия приложения; "
+            "модель не может выдавать их себе."
+        )
+        permission_note.setWordWrap(True)
+        permission_layout.addWidget(permission_note)
+        self.permission_checks = {}
+        permission_labels = {
+            "task.create": "Автоматически создавать задачи",
+            "goal.create": "Автоматически создавать цели",
+            "working_memory.add_text": "Автоматически добавлять записи в рабочую память",
+            "working_memory.select_context": "Автоматически переключать рабочий контекст",
+            "working_memory.set_priority": "Автоматически менять приоритет элементов внимания",
+            "attention.recompute": "Автоматически пересчитывать внимание",
+            "memory.create": "Автоматически сохранять воспоминания и знания",
+            "concept.create": "Автоматически создавать понятия",
+        }
+        for action_type, label in permission_labels.items():
+            checkbox = QCheckBox(label)
+            checkbox.setChecked(self.runtime.agent.auto_allowed(action_type))
+            checkbox.toggled.connect(
+                lambda enabled, kind=action_type: self.runtime.agent.set_auto_allowed(kind, enabled)
+            )
+            self.permission_checks[action_type] = checkbox
+            permission_layout.addWidget(checkbox)
+        root.addWidget(permissions)
         self.transcript = QPlainTextEdit()
         self.transcript.setReadOnly(True)
         self.transcript.setMaximumBlockCount(3000)
@@ -177,6 +205,16 @@ class ChronicleChatTab(QWidget):
         self._active_kind = None
         self._update_controls()
         import json
+        if self.runtime.agent.auto_allowed(proposal.action_type):
+            try:
+                result = self.runtime.agent.execute(proposal.proposal_id, approved=False)
+                self.status.setText(
+                    f"Автономное действие выполнено: {proposal.action_type} · {type(result).__name__}"
+                )
+            except Exception as exc:
+                self.status.setText(f"Автономное действие не выполнено: {type(exc).__name__}: {exc}")
+            self._update_controls()
+            return
         details = (
             f"Действие: {proposal.action_type}\n"
             f"Намерение: {proposal.intent}\n"
