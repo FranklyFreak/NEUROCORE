@@ -172,8 +172,10 @@ class CognitiveCycleTab(QWidget):
             summary = "Не удалось подключиться к Ollama. Проверь адрес и состояние сервера."
         elif "model not found" in lowered or "configured model not found" in lowered:
             summary = "Указанная модель не найдена в локальном каталоге Ollama. Выполни поиск моделей ещё раз."
+        elif "http 5" in lowered:
+            summary = "Сервер Ollama сообщил о временной внутренней ошибке. Попробуй повторить подключение позже."
         elif "http " in lowered:
-            summary = "Ollama вернула HTTP-ошибку. Подробности доступны во всплывающей подсказке."
+            summary = "Ollama отклонила запрос. Подробности доступны во всплывающей подсказке."
         else:
             summary = "Подключение к Ollama не выполнено. NEUROCORE остался в безопасном отключённом состоянии."
         self.connection_status.setText(summary)
