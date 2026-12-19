@@ -644,13 +644,19 @@ class MigrationTests(unittest.TestCase):
         with patch.object(SQLiteStore, "SCHEMA_VERSION", 12):
             runtime = NeuroCore(data_dir)
             context = runtime.working_memory.create_context("Legacy focus context", "test:migration")
-            item = runtime.working_memory.add_text(context.context_id, "Previously focused item", "test:migration")
+            item_id = "schema12-legacy-focus-item"
             runtime.store._connection.execute(
-                "UPDATE working_items SET focused=1 WHERE item_id=?", (item.item_id,)
+                """INSERT INTO working_items(
+                    item_id,context_id,item_type,content,source,memory_id,priority,focused,status,
+                    position,created_at,updated_at,metadata_json
+                ) VALUES(?,?,'text','Previously focused item','test:migration',NULL,0.5,1,
+                         'active',1,'2026-12-19T00:00:00+00:00',
+                         '2026-12-19T00:00:00+00:00','{}')""",
+                (item_id, context.context_id),
             )
             runtime.store._connection.commit()
             runtime.close()
-        return data_dir / "neurocore.sqlite3", context.context_id, item.item_id
+        return data_dir / "neurocore.sqlite3", context.context_id, item_id
 
     def test_schema12_to13_preserves_legacy_focus_and_creates_verified_checkpoint(self):
         with TemporaryDirectory() as temp:
@@ -753,21 +759,29 @@ class MigrationTests(unittest.TestCase):
         with patch.object(SQLiteStore, "SCHEMA_VERSION", 13):
             runtime = NeuroCore(data_dir)
             context = runtime.working_memory.create_context("B3 migration context", "test:migration")
-            item = runtime.working_memory.add_text(context.context_id, "Persisted item", "test:migration")
-            runtime.working_memory.focus(item.item_id)
+            item_id = "schema13-preserved-item"
+            runtime.store._connection.execute(
+                """INSERT INTO working_items(
+                    item_id,context_id,item_type,content,source,memory_id,priority,focused,status,
+                    position,created_at,updated_at,metadata_json,focus_source
+                ) VALUES(?,?,'text','Persisted item','test:migration',NULL,0.5,1,'active',1,
+                         '2026-12-19T00:00:00+00:00','2026-12-19T00:00:00+00:00','{}','manual')""",
+                (item_id, context.context_id),
+            )
+            runtime.store._connection.commit()
             runtime.working_memory.route_item(
-                item.item_id, "knowledge.concept_service", "Preserve route during B3 migration",
+                item_id, "knowledge.concept_service", "Preserve route during B3 migration",
             )
             runtime.store._connection.execute(
                 """INSERT INTO attention_decisions(
                     decision_id,context_id,selected_item_id,decision_source,reason,candidates_json,occurred_at
                 ) VALUES(?,?,?,?,?,?,?)""",
-                ("b3-migration-decision", context.context_id, item.item_id,
+                ("b3-migration-decision", context.context_id, item_id,
                  "explicit_recompute", "migration_fixture", "[]", "2026-12-19T00:00:00+00:00"),
             )
             runtime.store._connection.commit()
             runtime.close()
-        return data_dir / "neurocore.sqlite3", context.context_id, item.item_id
+        return data_dir / "neurocore.sqlite3", context.context_id, item_id
 
     def test_schema13_to14_preserves_working_memory_children_and_checkpoint(self):
         with TemporaryDirectory() as temp:
