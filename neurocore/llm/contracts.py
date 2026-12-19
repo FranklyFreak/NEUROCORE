@@ -24,6 +24,7 @@ class LLMResponse:
     model: str
     created_at: str
     duration_ms: int
+    ttft_ms: int = 0
 
 
 @dataclass(frozen=True)
