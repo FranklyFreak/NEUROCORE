@@ -125,10 +125,15 @@ class ConversationService:
                 f"История диалога:\n{history_text or '(начало диалога)'}\n\n"
                 f"Новое сообщение пользователя:\n{user_text}"
             )
-            response = self.llm.generate(
-                prompt, request_id=request_id, cancel_event=cancel_event,
-                on_delta=on_delta,
-            )
+            if not self.runtime.model_request_lock.acquire(blocking=False):
+                raise ConversationBusyError("Another Chronicle model request is already active")
+            try:
+                response = self.llm.generate(
+                    prompt, request_id=request_id, cancel_event=cancel_event,
+                    on_delta=on_delta,
+                )
+            finally:
+                self.runtime.model_request_lock.release()
             user_message = ChatMessage(
                 str(uuid4()), "user", user_text, datetime.now(timezone.utc).isoformat()
             )
