@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import socket
 import threading
 import time
 from dataclasses import dataclass
@@ -38,7 +39,7 @@ class OllamaConfig:
     endpoint: str = "http://127.0.0.1:11434"
     model: str = ""
     enabled: bool = False
-    timeout_seconds: float = 60.0
+    timeout_seconds: float = 300.0
     temperature: float = 0.2
     num_ctx: int = 4096
     max_request_bytes: int = 256_000
@@ -110,9 +111,9 @@ class OllamaProvider:
     def _url(self, path: str) -> str:
         return self.config.endpoint.rstrip("/") + path
 
-    def _read_json(self, request: Request) -> dict:
+    def _read_json(self, request: Request, *, timeout_seconds: float | None = None) -> dict:
         try:
-            with self._opener.open(request, timeout=self.config.timeout_seconds) as response:
+            with self._opener.open(request, timeout=timeout_seconds or self.config.timeout_seconds) as response:
                 raw = response.read(self.config.max_response_bytes + 1)
         except HTTPError as exc:
             body = exc.read(min(self.config.max_response_bytes, 4096)).decode("utf-8", "replace")
@@ -136,7 +137,7 @@ class OllamaProvider:
             headers={"Accept": "application/json"},
             method="GET",
         )
-        payload = self._read_json(request)
+        payload = self._read_json(request, timeout_seconds=min(self.config.timeout_seconds, 10.0))
         models = payload.get("models")
         if not isinstance(models, list):
             raise ProviderResponseError("Ollama /api/tags response has no models list")
@@ -179,6 +180,10 @@ class OllamaProvider:
                 event.set()
 
     def generate(self, request: LLMRequest) -> LLMResponse:
+        return self.generate_stream(request)
+
+    def generate_stream(self, request: LLMRequest, on_delta=None) -> LLMResponse:
+        """Consume Ollama NDJSON incrementally; callbacks receive real content fragments."""
         self._ensure_enabled()
         if not request.user_prompt.strip():
             raise ValueError("user_prompt cannot be empty")
@@ -194,7 +199,7 @@ class OllamaProvider:
                 {"role": "system", "content": system_content},
                 {"role": "user", "content": request.user_prompt},
             ],
-            "stream": False,
+            "stream": True,
             "options": {
                 "temperature": self.config.temperature,
                 "num_ctx": self.config.num_ctx,
@@ -215,29 +220,95 @@ class OllamaProvider:
                 self._cancel_events.pop(request.request_id, None)
                 self._in_flight_ids.discard(request.request_id)
                 raise LLMRequestCancelled("LLM request was cancelled before dispatch")
+
         started = time.monotonic()
+        first_token_ms = None
+        chunks: list[str] = []
+        total_bytes = 0
+        done_payload = None
         try:
             if cancel_event.is_set():
                 raise LLMRequestCancelled("LLM request was cancelled before dispatch")
             http_request = Request(
                 self._url("/api/chat"), data=encoded,
-                headers={"Content-Type": "application/json", "Accept": "application/json"},
+                headers={"Content-Type": "application/json", "Accept": "application/x-ndjson"},
                 method="POST",
             )
-            payload = self._read_json(http_request)
+            try:
+                response = self._opener.open(
+                    http_request, timeout=min(self.config.timeout_seconds, 30.0)
+                )
+            except HTTPError as exc:
+                body_text = exc.read(min(self.config.max_response_bytes, 4096)).decode("utf-8", "replace")
+                raise ProviderResponseError(f"Ollama returned HTTP {exc.code}: {body_text[:1000]}") from exc
+            except (URLError, TimeoutError, OSError) as exc:
+                raise ProviderUnavailableError(f"Ollama is unavailable: {exc}") from exc
+
+            with response:
+                # Short socket reads keep cancellation responsive while preserving a 5-minute
+                # no-progress deadline for slow local models.
+                try:
+                    response.fp.raw._sock.settimeout(1.0)
+                except (AttributeError, OSError):
+                    pass
+                last_progress = time.monotonic()
+                while True:
+                    if cancel_event.is_set():
+                        raise LLMRequestCancelled("LLM request was cancelled")
+                    try:
+                        line = response.readline()
+                    except (socket.timeout, TimeoutError):
+                        if time.monotonic() - last_progress >= self.config.timeout_seconds:
+                            raise ProviderUnavailableError(
+                                f"Ollama stream timed out after {self.config.timeout_seconds:.0f} seconds without data"
+                            )
+                        continue
+                    except (URLError, OSError) as exc:
+                        raise ProviderUnavailableError(f"Ollama stream interrupted: {exc}") from exc
+                    if not line:
+                        break
+                    total_bytes += len(line)
+                    if total_bytes > self.config.max_response_bytes:
+                        raise ProviderResponseError("Ollama response exceeds configured size limit")
+                    last_progress = time.monotonic()
+                    try:
+                        payload = json.loads(line.decode("utf-8"))
+                    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                        raise ProviderResponseError("Ollama returned malformed NDJSON/UTF-8") from exc
+                    if not isinstance(payload, dict):
+                        raise ProviderResponseError("Ollama stream item must be a JSON object")
+                    if payload.get("error"):
+                        raise ProviderResponseError(f"Ollama stream error: {str(payload['error'])[:500]}")
+                    message = payload.get("message")
+                    fragment = message.get("content") if isinstance(message, dict) else None
+                    if fragment is not None:
+                        if not isinstance(fragment, str):
+                            raise ProviderResponseError("Ollama stream message.content must be text")
+                        if fragment:
+                            if first_token_ms is None:
+                                first_token_ms = max(0, int((time.monotonic() - started) * 1000))
+                            chunks.append(fragment)
+                            if on_delta is not None:
+                                on_delta(fragment)
+                    if payload.get("done") is True:
+                        done_payload = payload
+                        break
+
             if cancel_event.is_set():
                 raise LLMRequestCancelled("LLM response discarded after cancellation")
-            message = payload.get("message")
-            text = message.get("content") if isinstance(message, dict) else None
-            if not isinstance(text, str):
-                raise ProviderResponseError("Ollama response does not contain message.content")
+            text = "".join(chunks)
+            if done_payload is None:
+                raise ProviderResponseError("Ollama stream ended before done=true")
+            if not text:
+                raise ProviderResponseError("Ollama response contains no message.content")
             return LLMResponse(
                 request_id=request.request_id,
                 text=text,
                 provider=self.NAME,
-                model=str(payload.get("model") or self.config.model),
-                created_at=str(payload.get("created_at") or ""),
+                model=str(done_payload.get("model") or self.config.model),
+                created_at=str(done_payload.get("created_at") or ""),
                 duration_ms=max(0, int((time.monotonic() - started) * 1000)),
+                ttft_ms=first_token_ms or 0,
             )
         finally:
             with self._lock:
