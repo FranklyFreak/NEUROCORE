@@ -59,7 +59,7 @@ class OllamaTestHandler(BaseHTTPRequestHandler):
                 {"model": "chronicle:latest", "message": {"content": ""}, "done": True,
                  "created_at": "2026-12-19T00:00:00Z"},
             ]
-            body = b"".join(json.dumps(item, ensure_ascii=False).encode() + b"\\n" for item in chunks)
+            body = b"".join(json.dumps(item, ensure_ascii=False).encode() + b"\n" for item in chunks)
             self._send(200, body, "application/x-ndjson")
 
 
