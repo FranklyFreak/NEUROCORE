@@ -1,0 +1,265 @@
+"""Explicit Chronicle connection and controlled cognitive-cycle controls."""
+from __future__ import annotations
+
+from collections.abc import Callable
+
+from PySide6.QtCore import QObject, QRunnable, QThreadPool, QTimer, Signal
+from PySide6.QtWidgets import (
+    QCheckBox, QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel,
+    QLineEdit, QListWidget, QListWidgetItem, QPushButton, QPlainTextEdit,
+    QVBoxLayout, QWidget,
+)
+
+from neurocore.core.runtime import NeuroCore
+
+
+class _WorkerSignals(QObject):
+    finished = Signal(object)
+    failed = Signal(str)
+
+
+class _Worker(QRunnable):
+    def __init__(self, callback: Callable[[], object]) -> None:
+        super().__init__()
+        self.callback = callback
+        self.signals = _WorkerSignals()
+
+    def run(self) -> None:
+        try:
+            self.signals.finished.emit(self.callback())
+        except Exception as exc:
+            self.signals.failed.emit(f"{type(exc).__name__}: {exc}")
+
+
+class CognitiveCycleTab(QWidget):
+    """The UI is a control/observation surface; Runtime owns all cycle state."""
+
+    def __init__(self, runtime: NeuroCore) -> None:
+        super().__init__()
+        self.runtime = runtime
+        self.pool = QThreadPool(self)
+        self._busy = False
+        self._last_output_cycle: str | None = None
+        self._history_ids: tuple[str, ...] = ()
+        self._build_ui()
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.refresh)
+        self.timer.start(1000)
+        self.refresh()
+
+    def _build_ui(self) -> None:
+        root = QVBoxLayout(self)
+        connection = QGroupBox("Локальная модель Хроника")
+        form = QFormLayout(connection)
+        self.endpoint_input = QLineEdit(self.runtime.ollama_endpoint)
+        self.model_combo = QComboBox()
+        self.model_combo.setEditable(False)
+        self.allow_lan_checkbox = QCheckBox("Разрешить доверенный частный LAN-адрес")
+        form.addRow("Ollama endpoint:", self.endpoint_input)
+        form.addRow("Модель:", self.model_combo)
+        form.addRow("", self.allow_lan_checkbox)
+        connection_buttons = QHBoxLayout()
+        self.discover_button = QPushButton("Найти локальные модели")
+        self.connect_button = QPushButton("Подключить")
+        self.disconnect_button = QPushButton("Отключить")
+        connection_buttons.addWidget(self.discover_button)
+        connection_buttons.addWidget(self.connect_button)
+        connection_buttons.addWidget(self.disconnect_button)
+        form.addRow(connection_buttons)
+        self.connection_status = QLabel("Модель не подключена. Сетевые запросы выполняются только по кнопке.")
+        form.addRow(self.connection_status)
+        root.addWidget(connection)
+
+        controls = QGroupBox("Когнитивный цикл")
+        control_layout = QVBoxLayout(controls)
+        self.state_label = QLabel("Состояние: остановлен")
+        control_layout.addWidget(self.state_label)
+        buttons = QHBoxLayout()
+        self.once_button = QPushButton("Один цикл")
+        self.start_button = QPushButton("Старт")
+        self.pause_button = QPushButton("Пауза")
+        self.resume_button = QPushButton("Продолжить")
+        self.stop_button = QPushButton("Стоп")
+        for button in (
+            self.once_button, self.start_button, self.pause_button,
+            self.resume_button, self.stop_button,
+        ):
+            buttons.addWidget(button)
+        control_layout.addLayout(buttons)
+        root.addWidget(controls)
+
+        output_group = QGroupBox("Последнее наблюдение модели")
+        output_layout = QVBoxLayout(output_group)
+        self.output = QPlainTextEdit()
+        self.output.setReadOnly(True)
+        self.output.setPlaceholderText("Здесь появится только реальный ответ Хроники после запуска цикла.")
+        output_layout.addWidget(self.output)
+        root.addWidget(output_group, 2)
+
+        history_group = QGroupBox("Журнал реальных циклов")
+        history_layout = QVBoxLayout(history_group)
+        self.history_list = QListWidget()
+        history_layout.addWidget(self.history_list)
+        root.addWidget(history_group, 2)
+
+        self.discover_button.clicked.connect(self.discover_models)
+        self.connect_button.clicked.connect(self.connect_model)
+        self.disconnect_button.clicked.connect(self.disconnect_model)
+        self.once_button.clicked.connect(self.run_once)
+        self.start_button.clicked.connect(self.start_cycle)
+        self.pause_button.clicked.connect(self.pause_cycle)
+        self.resume_button.clicked.connect(self.resume_cycle)
+        self.stop_button.clicked.connect(self.stop_cycle)
+
+    def _run_async(self, callback: Callable[[], object], on_success: Callable[[object], None]) -> None:
+        if self._busy:
+            return
+        self._busy = True
+        self.connection_status.setText("Выполняется запрос…")
+        worker = _Worker(callback)
+        worker.signals.finished.connect(on_success)
+        worker.signals.failed.connect(self._on_error)
+        self.pool.start(worker)
+        self.refresh()
+
+    def _on_error(self, message: str) -> None:
+        self._busy = False
+        self.connection_status.setText(f"Ошибка: {message}")
+        self.refresh()
+
+    def discover_models(self) -> None:
+        endpoint = self.endpoint_input.text().strip()
+        allow_lan = self.allow_lan_checkbox.isChecked()
+
+        def completed(models: object) -> None:
+            self._busy = False
+            self.model_combo.clear()
+            for model in models:
+                self.model_combo.addItem(str(model))
+            self.connection_status.setText(
+                f"Найдено локальных моделей: {len(models)}"
+                if models else "Ollama доступна, но список моделей пуст."
+            )
+            self.refresh()
+
+        self._run_async(
+            lambda: self.runtime.discover_chronicle_models(endpoint, allow_lan=allow_lan),
+            completed,
+        )
+
+    def connect_model(self) -> None:
+        model = self.model_combo.currentText().strip()
+        endpoint = self.endpoint_input.text().strip()
+        allow_lan = self.allow_lan_checkbox.isChecked()
+        if not model:
+            self.connection_status.setText("Сначала найди и выбери установленную модель.")
+            return
+
+        def completed(health: object) -> None:
+            self._busy = False
+            self.connection_status.setText(
+                f"Подключено: {health.provider} / {health.model} — {health.details}"
+            )
+            self.refresh()
+
+        self._run_async(
+            lambda: self.runtime.connect_chronicle(
+                model, endpoint, allow_lan=allow_lan,
+            ),
+            completed,
+        )
+
+    def disconnect_model(self) -> None:
+        def completed(_result: object) -> None:
+            self._busy = False
+            self.connection_status.setText("Хроника отключена.")
+            self.refresh()
+
+        self._run_async(self.runtime.disconnect_chronicle, completed)
+
+    def run_once(self) -> None:
+        self._run_async(self.runtime.cognitive_cycle.run_once, self._cycle_finished)
+
+    def _cycle_finished(self, result: object) -> None:
+        self._busy = False
+        if result.response_text:
+            self.output.setPlainText(result.response_text)
+        elif result.error:
+            self.output.setPlainText(f"{result.status}: {result.error}")
+        else:
+            self.output.setPlainText(f"Результат цикла: {result.status}")
+        self.refresh()
+
+    def start_cycle(self) -> None:
+        try:
+            self.runtime.cognitive_cycle.start()
+            self.connection_status.setText(
+                "Планировщик запущен: интервал 60 секунд, максимум 10 циклов за сессию."
+            )
+        except Exception as exc:
+            self.connection_status.setText(f"Не удалось запустить цикл: {type(exc).__name__}: {exc}")
+        self.refresh()
+
+    def pause_cycle(self) -> None:
+        try:
+            self.runtime.cognitive_cycle.pause()
+        except Exception as exc:
+            self.connection_status.setText(f"Не удалось приостановить цикл: {exc}")
+        self.refresh()
+
+    def resume_cycle(self) -> None:
+        try:
+            self.runtime.cognitive_cycle.resume()
+        except Exception as exc:
+            self.connection_status.setText(f"Не удалось продолжить цикл: {exc}")
+        self.refresh()
+
+    def stop_cycle(self) -> None:
+        self.runtime.cognitive_cycle.request_stop()
+        self.connection_status.setText("Запрошена остановка; текущий запрос отменяется.")
+        self.refresh()
+
+    def refresh(self) -> None:
+        snapshot = self.runtime.cognitive_cycle.snapshot()
+        state = snapshot["state"]
+        self.state_label.setText(
+            f"Состояние: {state} · циклов в сессии: {snapshot['session_cycles']}/{snapshot['max_cycles']} "
+            f"· интервал: {snapshot['interval_seconds']:.0f} с"
+        )
+        connected = self.runtime.chronicle_connected
+        self.discover_button.setEnabled(not self._busy)
+        self.connect_button.setEnabled(not self._busy and not connected and self.model_combo.count() > 0)
+        self.disconnect_button.setEnabled(not self._busy and connected)
+        self.once_button.setEnabled(not self._busy and connected and state == "stopped")
+        self.start_button.setEnabled(not self._busy and connected and state == "stopped")
+        self.pause_button.setEnabled(state == "running")
+        self.resume_button.setEnabled(state in {"paused", "pausing"})
+        self.stop_button.setEnabled(state in {"running", "paused", "pausing", "stopping"})
+
+        last_result = snapshot["last_result"]
+        if last_result is not None and last_result.cycle_id != self._last_output_cycle:
+            self._last_output_cycle = last_result.cycle_id
+            if last_result.response_text:
+                self.output.setPlainText(last_result.response_text)
+            elif last_result.error:
+                self.output.setPlainText(f"{last_result.status}: {last_result.error}")
+            elif last_result.status != "skipped_no_context":
+                self.output.setPlainText(f"Результат цикла: {last_result.status}")
+
+        events = self.runtime.cognitive_cycle.history(30)
+        event_ids = tuple(event["event_id"] for event in events)
+        if event_ids != self._history_ids:
+            self._history_ids = event_ids
+            self.history_list.clear()
+            for event in events:
+                data = event.get("data") or {}
+                detail = data.get("response_text") or data.get("error") or ""
+                line = f"{event['occurred_at']} · {event['event_type']}"
+                if detail:
+                    line += f" · {str(detail)[:180]}"
+                self.history_list.addItem(QListWidgetItem(line))
+
+    def shutdown(self) -> None:
+        self.timer.stop()
+        self.runtime.cognitive_cycle.request_stop()
+        self.pool.waitForDone(int((self.runtime.cognitive_cycle.stop_timeout_seconds + 5) * 1000))

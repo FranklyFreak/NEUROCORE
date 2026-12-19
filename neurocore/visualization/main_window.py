@@ -20,6 +20,7 @@ from neurocore.visualization import ru
 from neurocore.visualization.tasks_tab import TasksTab
 from neurocore.visualization.goals_tab import GoalsTab
 from neurocore.visualization.attention_tab import AttentionTab
+from neurocore.visualization.cognition_tab import CognitiveCycleTab
 
 
 class MainWindow(QMainWindow):
@@ -58,6 +59,8 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.goals_tab, "Цели")
         self.tasks_tab = TasksTab(self.runtime)
         self.tabs.addTab(self.tasks_tab, "Задачи")
+        self.cognition_tab = CognitiveCycleTab(self.runtime)
+        self.tabs.addTab(self.cognition_tab, "Когнитивный цикл")
         self.setCentralWidget(self.tabs)
         self.setStyleSheet("""
             QMainWindow, QWidget { background: #101827; color: #dce8ff; }
@@ -1122,3 +1125,7 @@ class MainWindow(QMainWindow):
         try: self.runtime.close()
         except Exception as exc: QMessageBox.warning(self, "Ошибка завершения NEUROCORE", str(exc))
         event.accept()
+
+    def closeEvent(self, event) -> None:
+        self.cognition_tab.shutdown()
+        super().closeEvent(event)
