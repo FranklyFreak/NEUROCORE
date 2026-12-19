@@ -223,6 +223,12 @@ class GoalServiceTests(unittest.TestCase):
         self.runtime.tasks.activate(task.task_id)
         self.runtime.tasks.interrupt(task.task_id, "Pause for later", "test:user")
         before_history = self.runtime.tasks.interruptions(task.task_id)
+        active_task = self.runtime.tasks.create_task("Active linked task", "test:user")
+        self.runtime.tasks.activate(active_task.task_id)
+        active_assigned = self.runtime.tasks.assign_goal(
+            active_task.task_id, goal.goal_id, "user:explicit"
+        )
+        self.assertEqual(active_assigned.status, "active")
         assigned = self.runtime.tasks.assign_goal(task.task_id, goal.goal_id, "user:explicit")
         self.assertEqual(assigned.goal_id, goal.goal_id)
         self.assertEqual(assigned.status, "paused")
@@ -236,12 +242,18 @@ class GoalServiceTests(unittest.TestCase):
         self.assertEqual(unchanged_task.status, "paused")
         self.assertEqual(unchanged_task.goal_id, goal.goal_id)
         self.assertEqual(self.runtime.tasks.interruptions(task.task_id), before_history)
+        unchanged_active_task = self.runtime.tasks.get_task(active_task.task_id)
+        self.assertEqual(unchanged_active_task.status, "active")
+        self.assertEqual(unchanged_active_task.goal_id, goal.goal_id)
         self.runtime.close()
         self.runtime = NeuroCore(self.data_dir)
         restored = self.runtime.tasks.get_task(task.task_id)
         self.assertEqual(restored.goal_id, goal.goal_id)
         self.assertEqual(restored.status, "paused")
         self.assertEqual(len(self.runtime.tasks.interruptions(task.task_id)), 1)
+        restored_active_task = self.runtime.tasks.get_task(active_task.task_id)
+        self.assertEqual(restored_active_task.status, "active")
+        self.assertEqual(restored_active_task.goal_id, goal.goal_id)
 
     def test_task_cannot_be_assigned_to_missing_or_terminal_goal(self):
         task = self.runtime.tasks.create_task("Task", "test:user")
