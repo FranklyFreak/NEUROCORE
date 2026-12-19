@@ -48,6 +48,9 @@ class WorkingItem:
     eviction_reason: str | None = None
     eviction_source: str | None = None
     eviction_operation_id: str | None = None
+    add_operation_id: str | None = None
+    evicted_item_id: str | None = None
+    capacity_decision: str | None = None
 
 
 class WorkingMemoryCapacityError(ValueError):
@@ -180,7 +183,10 @@ class WorkingMemoryService:
                 event.event_id, event.event_type, event.source_id, event.message,
                 event.occurred_at, data,
             ))
-        return WorkingItem(**row)
+        return WorkingItem(
+            **row, add_operation_id=operation_id,
+            evicted_item_id=audit["evicted_item_id"], capacity_decision=audit["decision"],
+        )
 
     def add_memory_reference(
         self, context_id: str, memory_id: str, priority: float = 0.5,
@@ -220,7 +226,10 @@ class WorkingMemoryService:
                 event.event_id, event.event_type, event.source_id, event.message,
                 event.occurred_at, data,
             ))
-        return WorkingItem(**row)
+        return WorkingItem(
+            **row, add_operation_id=operation_id,
+            evicted_item_id=audit["evicted_item_id"], capacity_decision=audit["decision"],
+        )
 
     def add_operations(self, context_id: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
         return self.store.list_working_item_add_audit(context_id, limit)
