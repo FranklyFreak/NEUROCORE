@@ -124,6 +124,50 @@ class CognitiveCycleTests(unittest.TestCase):
         self.assertEqual(self.provider.calls, 2)
         self.assertEqual(self.cycle.snapshot()["state"], "stopped")
 
+    def test_scheduler_survives_provider_error_and_retries_with_backoff(self):
+        self._select_real_context()
+
+        class FailsOnceProvider(FakeProvider):
+            def generate(inner_self, request):
+                inner_self.calls += 1
+                inner_self.last_request = request
+                inner_self.started.set()
+                if inner_self.calls == 1:
+                    raise RuntimeError("temporary provider failure")
+                return LLMResponse(
+                    request_id=request.request_id,
+                    text="Восстановленный ответ",
+                    provider=inner_self.NAME,
+                    model=inner_self.model,
+                    created_at="2026-12-19T00:00:00Z",
+                    duration_ms=5,
+                    ttft_ms=2,
+                )
+
+        provider = FailsOnceProvider()
+        llm = LLMService(
+            provider, CognitiveContextBuilder(self.runtime),
+            system_prompt="Пассивный тестовый слой.",
+        )
+        cycle = CognitiveCycleService(
+            self.runtime, llm, self.runtime.event_bus,
+            interval_seconds=1.0, max_cycles=2, max_session_seconds=6,
+        )
+        try:
+            cycle.start()
+            deadline = time.monotonic() + 5.5
+            while time.monotonic() < deadline:
+                if cycle.snapshot()["state"] == "stopped" and provider.calls >= 2:
+                    break
+                time.sleep(0.02)
+            self.assertEqual(provider.calls, 2)
+            self.assertEqual(cycle.snapshot()["last_result"].status, "completed")
+            event_types = [event["event_type"] for event in cycle.history()]
+            self.assertIn("cognition.cycle.failed", event_types)
+            self.assertIn("cognition.cycle.retry_backoff", event_types)
+        finally:
+            cycle.close()
+
     def test_pause_and_resume_control_new_ticks(self):
         self._select_real_context()
         self.cycle.start()
