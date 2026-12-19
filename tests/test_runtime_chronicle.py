@@ -81,6 +81,8 @@ class RuntimeChronicleTests(unittest.TestCase):
         self.assertTrue(self.runtime.chronicle_provider.config.enabled)
         self.assertIs(self.runtime.chronicle_provider.config.think, False)
         self.assertIs(self.runtime.llm.provider, self.runtime.chronicle_provider)
+        self.assertIs(self.runtime.conversation_llm.provider, self.runtime.chronicle_provider)
+        self.assertIs(self.runtime.agent_llm.provider, self.runtime.chronicle_provider)
         self.runtime.disconnect_chronicle()
         self.assertFalse(self.runtime.chronicle_connected)
         self.assertFalse(self.runtime.chronicle_provider.config.enabled)
@@ -123,6 +125,8 @@ class RuntimeChronicleTests(unittest.TestCase):
             "llm.cognitive_context_builder",
             "llm.llm_service",
             "cognition.cycle_service",
+            "conversation.service",
+            "agent.controller",
         }.issubset(ids))
         self.runtime.registry.validate_dependencies()
 
