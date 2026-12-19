@@ -107,6 +107,7 @@ class TypedAssociationTests(unittest.TestCase):
             link_id = old_runtime.store._connection.execute(
                 "SELECT link_id FROM memory_links"
             ).fetchone()[0]
+            old_runtime.store._connection.commit()
             old_runtime.close()
         self.runtime = NeuroCore(legacy_dir)
         legacy = next(item for item in self.runtime.memory.links() if item.link_id == link_id)
