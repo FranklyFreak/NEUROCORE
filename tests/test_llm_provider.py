@@ -51,7 +51,7 @@ class OllamaTestHandler(BaseHTTPRequestHandler):
             self.__class__.headers_sent.set()
             self.__class__.release_stream.wait(timeout=3)
             try:
-                self.wfile.write(b'{"model":"chronicle:latest","message":{"content":"late"},"done":true}\\n')
+                self.wfile.write(b'{"model":"chronicle:latest","message":{"content":"late"},"done":true}\n')
             except BrokenPipeError:
                 pass
         elif mode == "stream_delay":
