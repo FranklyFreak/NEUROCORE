@@ -122,5 +122,18 @@ class CognitiveContextBuilderTests(unittest.TestCase):
         self.assertEqual(provider.request.context_snapshot["retrieved_memories"][0]["memory_id"], memory.memory_id)
 
 
+
+    def test_disabled_provider_does_not_leak_prepared_request(self):
+        provider = OllamaProvider(OllamaConfig(model="chronicle:latest"))
+        service = LLMService(
+            provider,
+            CognitiveContextBuilder(self.runtime),
+            system_prompt="Пассивный тестовый слой.",
+        )
+        with self.assertRaises(ProviderDisabledError):
+            service.generate("Проверь контекст", request_id="disabled-request")
+        self.assertNotIn("disabled-request", provider._cancel_events)
+        self.assertNotIn("disabled-request", provider._in_flight_ids)
+
 if __name__ == "__main__":
     unittest.main()

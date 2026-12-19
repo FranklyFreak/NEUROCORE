@@ -4,7 +4,6 @@ from __future__ import annotations
 from uuid import uuid4
 from threading import Event
 
-from neurocore.llm.ollama import LLMRequestCancelled
 from neurocore.llm.contracts import LLMRequest, LLMResponse, LLMProvider
 
 
@@ -61,7 +60,7 @@ class LLMService:
             dispatched = True
             return self.provider.generate(request)
         finally:
-            if prepared and not dispatched and callable(discard):
+            if prepared and callable(discard):
                 discard(request_id)
 
     def cancel(self, request_id: str) -> None:
