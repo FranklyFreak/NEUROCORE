@@ -123,6 +123,8 @@ class CognitiveCycleTab(QWidget):
         self.connection_status.setText("Выполняется операция с Ollama…")
         self.connection_status.setToolTip("")
         worker = _Worker(callback)
+        # Keep the QRunnable alive until its queued GUI-thread completion handler runs.
+        worker.setAutoDelete(False)
         worker_id = id(worker)
         self._workers[worker_id] = (worker, on_success)
         worker.signals.finished.connect(
