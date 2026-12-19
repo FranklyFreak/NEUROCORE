@@ -658,19 +658,159 @@ class SQLiteStore:
             result.append(item)
         return result
 
+    def _find_memory_link_duplicate(
+        self, source_id: str, target_id: str, relation_kind: str, exclude_link_id: str | None = None,
+    ) -> str | None:
+        symmetric = relation_kind in {"related_to", "contradicts"}
+        if symmetric:
+            query = (
+                "SELECT link_id FROM memory_links WHERE relation_kind=? AND "
+                "((source_id=? AND target_id=?) OR (source_id=? AND target_id=?))"
+            )
+            params: tuple[Any, ...] = (relation_kind, source_id, target_id, target_id, source_id)
+        else:
+            query = (
+                "SELECT link_id FROM memory_links WHERE relation_kind=? AND source_id=? AND target_id=?"
+            )
+            params = (relation_kind, source_id, target_id)
+        if exclude_link_id is not None:
+            query += " AND link_id<>?"
+            params += (exclude_link_id,)
+        row = self._connection.execute(query + " ORDER BY created_at, link_id LIMIT 1", params).fetchone()
+        if row is not None:
+            return row["link_id"]
+        # The pre-B0 UNIQUE(source_id,target_id,relation_type) remains active.
+        row = self._connection.execute(
+            "SELECT link_id FROM memory_links WHERE source_id=? AND target_id=? AND relation_type=? "
+            + ("AND link_id<>? " if exclude_link_id is not None else "")
+            + "ORDER BY created_at, link_id LIMIT 1",
+            (source_id, target_id, relation_kind, *((exclude_link_id,) if exclude_link_id is not None else ())),
+        ).fetchone()
+        return row["link_id"] if row is not None else None
+
     def create_memory_link(self, link_id: str, source_id: str, target_id: str,
-                           relation_type: str, rationale: str, source: str, strength: float):
+                           relation_kind: str, rationale: str, source: str, strength: float):
         from datetime import datetime, timezone
+        import sqlite3
+        from neurocore.memory.errors import AssociationDuplicateError
         from neurocore.memory.models import MemoryLink
         created_at = datetime.now(timezone.utc).isoformat()
-        with self._lock, self._connection:
-            self._connection.execute(
-                """INSERT INTO memory_links(link_id,source_id,target_id,relation_type,rationale,
-                   created_at,source,strength) VALUES(?,?,?,?,?,?,?,?)""",
-                (link_id, source_id, target_id, relation_type, rationale, created_at, source, strength),
-            )
-        return MemoryLink(link_id, source_id, target_id, relation_type, rationale,
-                          created_at, source, strength)
+        with self._lock:
+            try:
+                self._connection.execute(
+                    """INSERT INTO memory_links(
+                           link_id,source_id,target_id,relation_type,relation_kind,rationale,
+                           created_at,source,strength
+                       ) VALUES(?,?,?,?,?,?,?,?,?)""",
+                    (link_id, source_id, target_id, relation_kind, relation_kind,
+                     rationale, created_at, source, strength),
+                )
+            except sqlite3.IntegrityError as exc:
+                duplicate_id = self._find_memory_link_duplicate(
+                    source_id, target_id, relation_kind
+                )
+                if duplicate_id is not None:
+                    raise AssociationDuplicateError(duplicate_id) from exc
+                raise
+        return MemoryLink(link_id, source_id, target_id, relation_kind, rationale,
+                          created_at, source, strength, relation_kind)
+
+    def reclassify_memory_link(
+        self, link_id: str, relation_kind: str, expected_relation_kind: str,
+        rationale: str, actor: str, operation_id: str, direction_confirmed: bool,
+        audit_id: str,
+    ):
+        from datetime import datetime, timezone
+        import sqlite3
+        from neurocore.memory.errors import (
+            AssociationDuplicateError, IdempotencyConflictError, StaleAssociationError,
+        )
+        from neurocore.memory.models import MemoryLink
+
+        payload = (
+            link_id, expected_relation_kind, relation_kind, actor, rationale, int(direction_confirmed),
+        )
+        with self._lock:
+            self._connection.execute("BEGIN IMMEDIATE")
+            try:
+                prior = self._connection.execute(
+                    "SELECT * FROM memory_link_reclassification_audit WHERE operation_id=?",
+                    (operation_id,),
+                ).fetchone()
+                if prior is not None:
+                    prior_payload = (
+                        prior["link_id"], prior["previous_relation_kind"], prior["new_relation_kind"],
+                        prior["actor"], prior["rationale"], prior["direction_confirmed"],
+                    )
+                    if prior_payload != payload:
+                        raise IdempotencyConflictError(
+                            "operation_id уже использован с другим payload"
+                        )
+                    row = self._connection.execute(
+                        "SELECT * FROM memory_links WHERE link_id=?", (link_id,)
+                    ).fetchone()
+                    if row is None:
+                        raise KeyError(link_id)
+                    self._connection.commit()
+                    return MemoryLink(
+                        row["link_id"], row["source_id"], row["target_id"], row["relation_type"],
+                        row["rationale"], row["created_at"], row["source"], row["strength"],
+                        prior["new_relation_kind"],
+                    )
+
+                row = self._connection.execute(
+                    "SELECT * FROM memory_links WHERE link_id=?", (link_id,)
+                ).fetchone()
+                if row is None:
+                    raise KeyError(link_id)
+                if row["relation_kind"] != expected_relation_kind:
+                    raise StaleAssociationError(
+                        f"Ожидался тип {expected_relation_kind!r}, текущий тип {row['relation_kind']!r}"
+                    )
+                if direction_confirmed is not True:
+                    raise ValueError("Для переклассификации требуется явное подтверждение направления")
+                if relation_kind != expected_relation_kind:
+                    try:
+                        self._connection.execute(
+                            "UPDATE memory_links SET relation_kind=? WHERE link_id=?",
+                            (relation_kind, link_id),
+                        )
+                    except sqlite3.IntegrityError as exc:
+                        duplicate_id = self._find_memory_link_duplicate(
+                            row["source_id"], row["target_id"], relation_kind, link_id
+                        )
+                        if duplicate_id is not None:
+                            raise AssociationDuplicateError(duplicate_id) from exc
+                        raise
+                now = datetime.now(timezone.utc).isoformat()
+                self._connection.execute(
+                    """INSERT INTO memory_link_reclassification_audit(
+                           audit_id,operation_id,link_id,previous_relation_kind,new_relation_kind,
+                           actor,rationale,direction_confirmed,occurred_at
+                       ) VALUES(?,?,?,?,?,?,?,?,?)""",
+                    (audit_id, operation_id, link_id, expected_relation_kind, relation_kind,
+                     actor, rationale, 1, now),
+                )
+                updated = self._connection.execute(
+                    "SELECT * FROM memory_links WHERE link_id=?", (link_id,)
+                ).fetchone()
+                self._connection.commit()
+            except Exception:
+                self._connection.rollback()
+                raise
+        return MemoryLink(
+            updated["link_id"], updated["source_id"], updated["target_id"], updated["relation_type"],
+            updated["rationale"], updated["created_at"], updated["source"], updated["strength"],
+            updated["relation_kind"],
+        )
+
+    def memory_link_reclassification_audit(self, link_id: str) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._connection.execute(
+                "SELECT * FROM memory_link_reclassification_audit WHERE link_id=? "
+                "ORDER BY occurred_at, audit_id", (link_id,),
+            ).fetchall()
+        return [dict(row) for row in rows]
 
     def memory_links(self, memory_id: str | None = None):
         from neurocore.memory.models import MemoryLink
@@ -685,6 +825,7 @@ class SQLiteStore:
         return [MemoryLink(
             row["link_id"], row["source_id"], row["target_id"], row["relation_type"],
             row["rationale"], row["created_at"], row["source"], row["strength"],
+            row["relation_kind"],
         ) for row in rows]
 
     @staticmethod
