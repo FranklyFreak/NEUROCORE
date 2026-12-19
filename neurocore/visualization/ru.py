@@ -13,6 +13,8 @@ AREAS = {
     "Knowledge Model": "Модель знаний",
     "Semantic Memory": "Семантическая память",
     "Working Memory": "Рабочая память",
+    "LLM Integration": "Интеграция языковой модели",
+    "Cognition": "Когнитивный цикл",
 }
 
 COMPONENT_NAMES = {
@@ -29,6 +31,10 @@ COMPONENT_NAMES = {
     "SQLite Vector Index": "Векторный индекс SQLite",
     "Semantic Memory Service": "Служба семантической памяти",
     "Working Memory Service": "Служба рабочей памяти",
+    "Ollama Provider": "Локальный провайдер Ollama",
+    "Cognitive Context Builder": "Сборщик когнитивного контекста",
+    "LLM Service": "Служба языковой модели",
+    "Cognitive Cycle Service": "Служба когнитивного цикла",
 }
 
 COMPONENT_DESCRIPTIONS = {
@@ -58,6 +64,14 @@ COMPONENT_DESCRIPTIONS = {
         "Индексирует активные воспоминания и извлекает их по близости векторных представлений.",
     "Maintains bounded task contexts, active focus, temporary items and explicit routing events.":
         "Управляет ограниченными контекстами текущих задач, фокусом внимания, временными элементами и явными событиями маршрутизации.",
+    "Opt-in local Ollama adapter; model discovery and health checks occur only on explicit request.":
+        "Локальный адаптер Ollama; поиск моделей и проверка соединения выполняются только по явному запросу.",
+    "Builds bounded read-only snapshots from real Runtime services.":
+        "Формирует ограниченные снимки реального состояния Runtime только для чтения.",
+    "Passes bounded context to a configured provider and returns text without tools or automatic writes.":
+        "Передаёт ограниченный контекст провайдеру и возвращает текст без инструментов и автоматических записей.",
+    "Runs bounded explicit reflection cycles; scheduler is stopped until explicit start.":
+        "Выполняет ограниченные циклы осмысления; планировщик остановлен до явного запуска.",
 }
 
 COMPONENT_TYPES = {
@@ -95,6 +109,18 @@ EVENT_TYPES = {
     "working_memory.focus_changed": "изменён фокус рабочей памяти",
     "working_memory.item_removed": "элемент освобождён из рабочей памяти",
     "working_memory.route_requested": "отправлен запрос маршрутизации",
+    "llm.chronicle_connected": "подключена локальная модель Хроника",
+    "llm.chronicle_disconnected": "локальная модель Хроника отключена",
+    "cognition.cycle.started": "начат когнитивный цикл",
+    "cognition.cycle.completed": "когнитивный цикл завершён",
+    "cognition.cycle.failed": "когнитивный цикл завершился ошибкой",
+    "cognition.cycle.cancelled": "когнитивный цикл отменён",
+    "cognition.cycle.skipped": "когнитивный цикл пропущен",
+    "cognition.cycle.scheduler_started": "планировщик когнитивного цикла запущен",
+    "cognition.cycle.scheduler_start_failed": "не удалось запустить планировщик когнитивного цикла",
+    "cognition.cycle.budget_exhausted": "бюджет когнитивного цикла исчерпан",
+    "cognition.cycle.paused": "когнитивный цикл приостановлен",
+    "cognition.cycle.resumed": "когнитивный цикл продолжен",
 }
 
 EVENT_MESSAGES = {

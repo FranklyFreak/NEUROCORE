@@ -23,7 +23,8 @@ def main() -> int:
 
     from neurocore.core.runtime import NeuroCore
     runtime = NeuroCore(args.data_dir)
-    if args.check:
+    try:
+        if args.check:
         snapshot = runtime.graph.snapshot()
         print("Проверка ядра NEUROCORE: УСПЕШНО")
         print(f"База данных: {args.data_dir / 'neurocore.sqlite3'}")
@@ -45,22 +46,22 @@ def main() -> int:
         print(f"Embedding-модель: {semantic_status['model_name']}")
         from neurocore.visualization.ru import area
         print("Области: " + ", ".join(area(value) for value in snapshot.areas))
-        runtime.close()
         return 0
 
-    try:
-        from PySide6.QtWidgets import QApplication
-        from neurocore.visualization.main_window import MainWindow
-    except ImportError as exc:
-        runtime.close()
-        print(f"Не найдены зависимости графического интерфейса: {exc}", file=sys.stderr)
-        print("Установите их командой: python -m pip install -e .", file=sys.stderr)
-        return 2
+        try:
+            from PySide6.QtWidgets import QApplication
+            from neurocore.visualization.main_window import MainWindow
+        except ImportError as exc:
+            print(f"Не найдены зависимости графического интерфейса: {exc}", file=sys.stderr)
+            print("Установите их командой: python -m pip install -e .", file=sys.stderr)
+            return 2
 
-    app = QApplication(sys.argv)
-    window = MainWindow(runtime)
-    window.show()
-    return app.exec()
+        app = QApplication(sys.argv)
+        window = MainWindow(runtime)
+        window.show()
+        return app.exec()
+    finally:
+        runtime.close()
 
 
 if __name__ == "__main__":

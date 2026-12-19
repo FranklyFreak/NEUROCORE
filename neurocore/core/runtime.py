@@ -18,6 +18,10 @@ from neurocore.working_memory import WorkingMemoryService
 from neurocore.tasks import TaskService
 from neurocore.goals import GoalService
 from neurocore.attention import AttentionService
+from neurocore.llm.ollama import OllamaConfig, OllamaProvider, ProviderUnavailableError
+from neurocore.llm.context import CognitiveContextBuilder
+from neurocore.llm.service import LLMService
+from neurocore.cognition.cycle import CognitiveCycleService
 
 
 class NeuroCore:
@@ -106,6 +110,26 @@ class NeuroCore:
             component_type="service", description="Ranks real active items in the explicitly selected working context and records explainable focus decisions.",
             dependencies=("working_memory.service", "tasks.task_service", "goals.goal_service", "storage.sqlite_store", "core.event_bus"),
         ),
+        ComponentDescriptor(
+            component_id="llm.ollama_provider", name="Ollama Provider", area="LLM Integration",
+            component_type="service", description="Opt-in local Ollama adapter; model discovery and health checks occur only on explicit request.",
+            dependencies=("core.event_bus",),
+        ),
+        ComponentDescriptor(
+            component_id="llm.cognitive_context_builder", name="Cognitive Context Builder", area="LLM Integration",
+            component_type="service", description="Builds bounded read-only snapshots from real Runtime services.",
+            dependencies=("memory.memory_service", "working_memory.service", "tasks.task_service", "goals.goal_service", "attention.attention_service"),
+        ),
+        ComponentDescriptor(
+            component_id="llm.llm_service", name="LLM Service", area="LLM Integration",
+            component_type="service", description="Passes bounded context to a configured provider and returns text without tools or automatic writes.",
+            dependencies=("llm.ollama_provider", "llm.cognitive_context_builder"),
+        ),
+        ComponentDescriptor(
+            component_id="cognition.cycle_service", name="Cognitive Cycle Service", area="Cognition",
+            component_type="service", description="Runs bounded explicit reflection cycles; scheduler is stopped until explicit start.",
+            dependencies=("llm.llm_service", "core.event_bus"),
+        ),
     )
 
     def __init__(self, data_dir: Path, embedding_model: str | None = None) -> None:
@@ -130,6 +154,27 @@ class NeuroCore:
         self.attention = AttentionService(
             self.store, self.event_bus, self.working_memory, self.tasks, self.goals,
         )
+        self.ollama_endpoint = "http://127.0.0.1:11434"
+        self.allow_ollama_lan = False
+        self.chronicle_provider = OllamaProvider(
+            OllamaConfig(endpoint=self.ollama_endpoint, allow_lan=self.allow_ollama_lan)
+        )
+        self.cognitive_context = CognitiveContextBuilder(self)
+        self.llm = LLMService(
+            self.chronicle_provider,
+            self.cognitive_context,
+            system_prompt=(
+                "Ты — пассивный языковой слой NEUROCORE. Контекст предоставлен только для чтения. "
+                "Опирайся на реальные данные, отделяй факты от выводов и явно отмечай неизвестное. "
+                "Не выдумывай воспоминания, связи, цели, задачи или события. "
+                "Не утверждай, что изменил состояние системы. Не выполняй и не предлагай исполнять команды."
+            ),
+        )
+        self.cognitive_cycle = CognitiveCycleService(
+            self, self.llm, self.event_bus,
+        )
+        self.chronicle_connected = False
+        self._closed = False
         self._register_initial_components()
         self.registry.validate_dependencies()
         self.emit("runtime.started", "core.runtime", "NEUROCORE runtime started")
@@ -153,6 +198,81 @@ class NeuroCore:
         self.emit("component.selected", component_id,
                   f"Selected component: {component.name}", {"area": component.area})
 
+    def discover_chronicle_models(
+        self, endpoint: str | None = None, *, allow_lan: bool = False
+    ) -> tuple[str, ...]:
+        """Explicitly query the local Ollama catalog; Runtime startup stays offline."""
+        config = OllamaConfig(
+            endpoint=endpoint or self.ollama_endpoint,
+            allow_lan=allow_lan,
+        )
+        return OllamaProvider(config).list_models()
+
+    def connect_chronicle(
+        self,
+        model: str,
+        endpoint: str | None = None,
+        *,
+        allow_lan: bool = False,
+        timeout_seconds: float = 60.0,
+        temperature: float = 0.2,
+        num_ctx: int = 4096,
+    ):
+        if not model or not model.strip():
+            raise ValueError("An explicit Ollama model tag is required")
+        if self._closed:
+            raise RuntimeError("Runtime is closed")
+        if self.cognitive_cycle.snapshot()["state"] != "stopped":
+            raise RuntimeError("Stop the cognitive cycle before changing its provider")
+        config = OllamaConfig(
+            endpoint=endpoint or self.ollama_endpoint,
+            model=model.strip(),
+            enabled=True,
+            timeout_seconds=timeout_seconds,
+            temperature=temperature,
+            num_ctx=num_ctx,
+            allow_lan=allow_lan,
+        )
+        provider = OllamaProvider(config)
+        health = provider.health()
+        if not health.available:
+            raise ProviderUnavailableError(health.details)
+        self.chronicle_provider = provider
+        self.llm.provider = provider
+        self.ollama_endpoint = config.endpoint
+        self.allow_ollama_lan = config.allow_lan
+        self.chronicle_connected = True
+        self.emit(
+            "llm.chronicle_connected", "llm.ollama_provider",
+            "Локальная модель Хроника подключена",
+            {"provider": provider.NAME, "model": config.model, "endpoint": config.endpoint},
+        )
+        return health
+
+    def disconnect_chronicle(self) -> None:
+        if self._closed:
+            raise RuntimeError("Runtime is closed")
+        if not self.cognitive_cycle.stop(wait=True):
+            raise RuntimeError("Cognitive cycle did not stop; Chronicle remains connected")
+        current = self.chronicle_provider.config
+        self.chronicle_provider = OllamaProvider(OllamaConfig(
+            endpoint=current.endpoint,
+            allow_lan=current.allow_lan,
+        ))
+        self.llm.provider = self.chronicle_provider
+        was_connected = self.chronicle_connected
+        self.chronicle_connected = False
+        if was_connected:
+            self.emit(
+                "llm.chronicle_disconnected", "llm.ollama_provider",
+                "Локальная модель Хроника отключена",
+                {"provider": "ollama", "model": current.model},
+            )
+
     def close(self) -> None:
+        if self._closed:
+            return
+        self.cognitive_cycle.close()
         self.emit("runtime.stopped", "core.runtime", "NEUROCORE runtime stopped")
         self.store.close()
+        self._closed = True
