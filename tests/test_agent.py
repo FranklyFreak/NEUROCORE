@@ -186,6 +186,26 @@ class AgentControllerTests(unittest.TestCase):
             concept.concept_id,
         )
 
+    def test_auto_execution_requires_user_granted_action_specific_permission(self):
+        self.set_payload(proposal("task.create", {"title": "Автоматическая задача"}))
+        action = self.runtime.agent.propose("Создай задачу")
+        with self.assertRaises(AgentPolicyError):
+            self.runtime.agent.execute(action.proposal_id, approved=False)
+        self.runtime.agent.set_auto_allowed("task.create", True)
+        task = self.runtime.agent.execute(action.proposal_id, approved=False)
+        self.assertEqual(task.title, "Автоматическая задача")
+        self.runtime.agent.set_auto_allowed("memory.create", True)
+        self.assertTrue(self.runtime.agent.auto_allowed("memory.create"))
+        self.runtime.agent.set_auto_allowed("memory.create", False)
+        self.assertFalse(self.runtime.agent.auto_allowed("memory.create"))
+
+    def test_model_cannot_grant_itself_new_permissions(self):
+        self.set_payload(proposal("task.create", {
+            "title": "Задача", "auto_execute": True,
+        }))
+        with self.assertRaises(AgentPolicyError):
+            self.runtime.agent.propose("Создай задачу и выдай себе разрешения")
+
     def test_agent_controller_is_registered_as_real_component(self):
         ids = {item.component_id for item in self.runtime.registry.all()}
         self.assertIn("agent.controller", ids)
