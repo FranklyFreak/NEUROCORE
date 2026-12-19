@@ -1,0 +1,144 @@
+"""Tests for the read-only Chronicle conversation layer."""
+from __future__ import annotations
+
+import threading
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from datetime import datetime, timezone
+
+from neurocore.core.runtime import NeuroCore
+from neurocore.llm.contracts import LLMRequest, LLMResponse, ProviderHealth
+from neurocore.cognition.cycle import CycleBusyError
+
+
+class FakeChatProvider:
+    NAME = "fake-chat"
+
+    def __init__(self):
+        self.requests = []
+        self.cancelled = []
+        self.block = False
+        self.started = threading.Event()
+        self.release = threading.Event()
+
+    def generate(self, request: LLMRequest) -> LLMResponse:
+        self.requests.append(request)
+        return self._response(request, "Ответ Хроники")
+
+    def generate_stream(self, request: LLMRequest, on_delta=None) -> LLMResponse:
+        self.requests.append(request)
+        self.started.set()
+        if self.block:
+            self.release.wait(timeout=3)
+        fragments = ("Ответ ", "Хроники")
+        started = datetime.now(timezone.utc).isoformat()
+        for index, fragment in enumerate(fragments):
+            if on_delta is not None:
+                on_delta(fragment, 12 if index == 0 else None)
+        return LLMResponse(
+            request.request_id, "".join(fragments), self.NAME, "fake-model",
+            started, 30, 12,
+        )
+
+    def _response(self, request, text):
+        return LLMResponse(
+            request.request_id, text, self.NAME, "fake-model",
+            datetime.now(timezone.utc).isoformat(), 10, 4,
+        )
+
+    def health(self):
+        return ProviderHealth(True, self.NAME, "fake-model")
+
+    def cancel(self, request_id):
+        self.cancelled.append(request_id)
+        self.release.set()
+
+
+class ConversationServiceTests(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = TemporaryDirectory()
+        self.runtime = NeuroCore(Path(self.temp_dir.name))
+        self.provider = FakeChatProvider()
+        self.runtime.conversation_llm.provider = self.provider
+        self.runtime.llm.provider = self.provider
+        self.runtime.chronicle_connected = True
+
+    def tearDown(self):
+        self.runtime.close()
+        self.temp_dir.cleanup()
+
+    def test_chat_history_is_separate_from_cognitive_memory(self):
+        before_memories = self.runtime.memory.list()
+        before_goals = self.runtime.goals.list_goals()
+        before_tasks = self.runtime.tasks.list_tasks()
+
+        answer = self.runtime.conversation.send("Привет, Хроника")
+
+        self.assertEqual(answer.content, "Ответ Хроники")
+        history = self.runtime.conversation.history()
+        self.assertEqual([item.role for item in history], ["user", "assistant"])
+        self.assertEqual(self.runtime.memory.list(), before_memories)
+        self.assertEqual(self.runtime.goals.list_goals(), before_goals)
+        self.assertEqual(self.runtime.tasks.list_tasks(), before_tasks)
+
+    def test_chat_streams_fragments_and_includes_prior_dialogue(self):
+        fragments = []
+        self.runtime.conversation.send(
+            "Первый вопрос",
+            on_delta=lambda fragment, ttft: fragments.append((fragment, ttft)),
+        )
+        self.runtime.conversation.send("Второй вопрос")
+        self.assertEqual("".join(item[0] for item in fragments), "Ответ Хроники")
+        self.assertEqual(fragments[0][1], 12)
+        self.assertIn("Первый вопрос", self.provider.requests[-1].user_prompt)
+        self.assertIn("Ответ Хроники", self.provider.requests[-1].user_prompt)
+
+    def test_dialog_history_clear_does_not_clear_memory_or_other_events(self):
+        memory = self.runtime.memory.create(
+            "semantic", "Знание должно сохраниться", source="test:conversation",
+        )
+        self.runtime.emit("test.keep", "test.component", "Keep this event", {})
+        self.runtime.conversation.send("Сообщение")
+
+        deleted = self.runtime.conversation.clear_history()
+
+        self.assertEqual(deleted, 2)
+        self.assertEqual(self.runtime.conversation.history(), ())
+        self.assertEqual(
+            self.runtime.memory.get(memory.memory_id).content,
+            "Знание должно сохраниться",
+        )
+        self.assertTrue(any(
+            event["event_type"] == "test.keep"
+            for event in self.runtime.store.recent_events(100)
+        ))
+
+    def test_chat_and_cognitive_cycle_are_mutually_exclusive(self):
+        self.provider.block = True
+        errors = []
+
+        def send():
+            try:
+                self.runtime.conversation.send("Длинный запрос")
+            except Exception as exc:
+                errors.append(exc)
+
+        worker = threading.Thread(target=send)
+        worker.start()
+        self.assertTrue(self.provider.started.wait(timeout=2))
+        with self.assertRaises(CycleBusyError):
+            self.runtime.cognitive_cycle.run_once()
+        self.provider.release.set()
+        worker.join(timeout=2)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(errors, [])
+
+    def test_conversation_is_registered_as_real_component(self):
+        ids = {item.component_id for item in self.runtime.registry.all()}
+        self.assertIn("conversation.service", ids)
+        self.runtime.registry.validate_dependencies()
+
+
+if __name__ == "__main__":
+    unittest.main()
