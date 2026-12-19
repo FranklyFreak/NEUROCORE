@@ -107,6 +107,18 @@ class TasksTab(QWidget):
         context_form.addRow("Контекст:", self.context_combo)
         context_form.addRow(self.attach_context_button)
         right_layout.addWidget(context_group)
+
+        goal_group = QGroupBox("Связать задачу с целью")
+        goal_form = QFormLayout(goal_group)
+        self.goal_combo = QComboBox()
+        self.assign_goal_button = QPushButton("Назначить цель")
+        self.unassign_goal_button = QPushButton("Снять цель")
+        self.assign_goal_button.clicked.connect(self._assign_goal)
+        self.unassign_goal_button.clicked.connect(self._unassign_goal)
+        goal_form.addRow("Цель:", self.goal_combo)
+        goal_form.addRow(self.assign_goal_button, self.unassign_goal_button)
+        right_layout.addWidget(goal_group)
+
         splitter.addWidget(right)
         splitter.setSizes([470, 950])
         outer.addWidget(splitter)
@@ -141,9 +153,11 @@ class TasksTab(QWidget):
         if not task_id:
             self.details.setPlainText("Задач пока нет. Создай первую задачу выше.")
             for button in (self.activate_button, self.interrupt_button, self.resume_button,
-                           self.complete_button, self.cancel_button, self.attach_context_button):
+                           self.complete_button, self.cancel_button, self.attach_context_button,
+                           self.assign_goal_button, self.unassign_goal_button):
                 button.setEnabled(False)
             self._refresh_contexts()
+            self._refresh_goals()
             return
 
         task = self.runtime.tasks.get_task(task_id)
@@ -155,6 +169,7 @@ class TasksTab(QWidget):
             f"Статус: {task.status}",
             f"Приоритет: {task.priority:.2f}",
             f"Источник: {task.source}",
+            f"Цель: {task.goal_id or 'не назначена'}",
             f"Создана: {task.created_at}",
             f"Начата: {task.started_at or 'ещё не активировалась'}",
             f"Завершена: {task.finished_at or 'нет'}",
@@ -187,6 +202,19 @@ class TasksTab(QWidget):
         self._refresh_contexts()
         self.attach_context_button.setEnabled(status not in {"completed", "cancelled"}
                                               and self.context_combo.count() > 0)
+        self._refresh_goals()
+        self.unassign_goal_button.setEnabled(task.goal_id is not None)
+        selected_goal_id = self.goal_combo.currentData()
+        selected_goal = next(
+            (goal for goal in self.runtime.goals.list_goals(limit=1000)
+             if goal.goal_id == selected_goal_id),
+            None,
+        )
+        self.assign_goal_button.setEnabled(
+            selected_goal is not None
+            and selected_goal.status not in {"completed", "cancelled"}
+            and selected_goal.goal_id != task.goal_id
+        )
 
     def _refresh_contexts(self) -> None:
         current = self.context_combo.currentData() if hasattr(self, "context_combo") else None
@@ -200,6 +228,36 @@ class TasksTab(QWidget):
             if index >= 0:
                 self.context_combo.setCurrentIndex(index)
         self.context_combo.blockSignals(False)
+
+    def _refresh_goals(self) -> None:
+        if not hasattr(self, "goal_combo"):
+            return
+        current = self.goal_combo.currentData()
+        self.goal_combo.blockSignals(True)
+        self.goal_combo.clear()
+        self.goal_combo.addItem("Выбери цель…", None)
+        for goal in self.runtime.goals.list_goals(limit=1000):
+            self.goal_combo.addItem(f"{goal.title} · {goal.status}", goal.goal_id)
+        if current:
+            index = self.goal_combo.findData(current)
+            if index >= 0:
+                self.goal_combo.setCurrentIndex(index)
+        self.goal_combo.blockSignals(False)
+
+    def _assign_goal(self) -> None:
+        goal_id = self.goal_combo.currentData()
+        if not goal_id or not self.selected_task_id:
+            return
+        self._run(lambda: self.runtime.tasks.assign_goal(
+            self.selected_task_id, goal_id, "user:desktop_interface"
+        ))
+
+    def _unassign_goal(self) -> None:
+        if not self.selected_task_id:
+            return
+        self._run(lambda: self.runtime.tasks.unassign_goal(
+            self.selected_task_id, "user:desktop_interface"
+        ))
 
     def _run(self, action) -> None:
         try:
