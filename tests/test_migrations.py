@@ -662,7 +662,8 @@ class MigrationTests(unittest.TestCase):
         with TemporaryDirectory() as temp:
             data_dir = Path(temp)
             path, context_id, item_id = self._create_schema12_database_with_legacy_focus(data_dir)
-            store = SQLiteStore(path)
+            with patch.object(SQLiteStore, "SCHEMA_VERSION", 13):
+                store = SQLiteStore(path)
             try:
                 self.assertEqual(
                     store._connection.execute(
