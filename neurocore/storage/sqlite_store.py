@@ -713,7 +713,7 @@ class SQLiteStore:
         from neurocore.memory.errors import AssociationDuplicateError
         from neurocore.memory.models import MemoryLink
         created_at = datetime.now(timezone.utc).isoformat()
-        with self._lock:
+        with self._lock, self._connection:
             try:
                 self._connection.execute(
                     """INSERT INTO memory_links(
