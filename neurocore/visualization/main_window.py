@@ -21,6 +21,7 @@ from neurocore.visualization.tasks_tab import TasksTab
 from neurocore.visualization.goals_tab import GoalsTab
 from neurocore.visualization.attention_tab import AttentionTab
 from neurocore.visualization.cognition_tab import CognitiveCycleTab
+from neurocore.visualization.chat_tab import ChronicleChatTab
 
 
 class MainWindow(QMainWindow):
@@ -61,6 +62,8 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.tasks_tab, "Задачи")
         self.cognition_tab = CognitiveCycleTab(self.runtime)
         self.tabs.addTab(self.cognition_tab, "Когнитивный цикл")
+        self.chat_tab = ChronicleChatTab(self.runtime)
+        self.tabs.addTab(self.chat_tab, "Чат с Хроникой")
         self.setCentralWidget(self.tabs)
         self.setStyleSheet("""
             QMainWindow, QWidget { background: #101827; color: #dce8ff; }
@@ -1160,6 +1163,14 @@ class MainWindow(QMainWindow):
                     self,
                     "NEUROCORE ещё выполняет операцию",
                     "Подключение или запрос к Ollama ещё выполняется. Дождись завершения операции и повтори закрытие.",
+                )
+                event.ignore()
+                return
+            if not self.chat_tab.shutdown():
+                QMessageBox.warning(
+                    self,
+                    "Хроника ещё отвечает",
+                    "Дождись завершения отмены запроса в чате и повтори закрытие окна.",
                 )
                 event.ignore()
                 return
