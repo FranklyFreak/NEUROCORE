@@ -8,6 +8,7 @@ from neurocore.core.runtime import NeuroCore
 from neurocore.llm.context import CognitiveContextBuilder
 from neurocore.llm.contracts import LLMResponse
 from neurocore.llm.service import LLMService
+from neurocore.llm.ollama import OllamaConfig, OllamaProvider, ProviderDisabledError
 
 
 class RecordingProvider:

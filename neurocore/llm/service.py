@@ -42,7 +42,6 @@ class LLMService:
         prepared = callable(prepare)
         if prepared:
             prepare(request_id)
-        dispatched = False
         try:
             if cancel_event is not None and cancel_event.is_set():
                 raise LLMServiceCancelled("LLM request cancelled before context construction")
@@ -57,7 +56,6 @@ class LLMService:
             )
             if cancel_event is not None and cancel_event.is_set():
                 raise LLMServiceCancelled("LLM request cancelled before provider dispatch")
-            dispatched = True
             return self.provider.generate(request)
         finally:
             if prepared and callable(discard):
