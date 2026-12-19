@@ -1,0 +1,143 @@
+"""Policy and provenance tests for Chronicle agent actions."""
+from __future__ import annotations
+
+import json
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from datetime import datetime, timezone
+
+from neurocore.core.runtime import NeuroCore
+from neurocore.agent import AgentPolicyError
+from neurocore.llm.contracts import LLMRequest, LLMResponse, ProviderHealth
+
+
+class FakeAgentProvider:
+    NAME = "fake-agent"
+
+    def __init__(self, payload):
+        self.payload = payload
+
+    def generate(self, request: LLMRequest) -> LLMResponse:
+        return LLMResponse(
+            request.request_id, json.dumps(self.payload, ensure_ascii=False),
+            self.NAME, "fake-model", datetime.now(timezone.utc).isoformat(), 10, 2,
+        )
+
+    def health(self):
+        return ProviderHealth(True, self.NAME, "fake-model")
+
+    def cancel(self, request_id):
+        return None
+
+
+def proposal(action_type, arguments, risk="low"):
+    return {
+        "action_type": action_type,
+        "arguments": arguments,
+        "intent": "Выполнить подтверждённое действие",
+        "rationale": "Основание из явного запроса пользователя",
+        "expected_effect": "Будет создана одна реальная запись",
+        "risk": risk,
+    }
+
+
+class AgentControllerTests(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = TemporaryDirectory()
+        self.runtime = NeuroCore(Path(self.temp_dir.name))
+        self.runtime.chronicle_connected = True
+
+    def tearDown(self):
+        self.runtime.close()
+        self.temp_dir.cleanup()
+
+    def set_payload(self, payload):
+        self.runtime.agent_llm.provider = FakeAgentProvider(payload)
+
+    def test_goal_creation_requires_explicit_approval_and_is_single_use(self):
+        self.set_payload(proposal("goal.create", {
+            "title": "Развить долговременную память",
+            "description": "Улучшить организацию памяти",
+            "desired_outcome": "Проверяемая архитектура",
+        }))
+        action = self.runtime.agent.propose("Создай цель")
+        self.assertEqual(self.runtime.goals.list_goals(), [])
+        with self.assertRaises(AgentPolicyError):
+            self.runtime.agent.execute(action.proposal_id, approved=False)
+        goal = self.runtime.agent.execute(action.proposal_id, approved=True)
+        self.assertEqual(goal.title, "Развить долговременную память")
+        self.assertEqual(goal.source, "agent:chronicle")
+        with self.assertRaises(AgentPolicyError):
+            self.runtime.agent.execute(action.proposal_id, approved=True)
+
+    def test_task_creation_uses_real_task_service_and_provenance(self):
+        self.set_payload(proposal("task.create", {
+            "title": "Проанализировать журнал циклов",
+            "description": "Выделить повторяющиеся сбои",
+            "priority": 0.7,
+        }))
+        action = self.runtime.agent.propose("Создай задачу")
+        task = self.runtime.agent.execute(action.proposal_id, approved=True)
+        self.assertEqual(task.title, "Проанализировать журнал циклов")
+        self.assertEqual(task.source, "agent:chronicle")
+        self.assertEqual(task.priority, 0.7)
+
+    def test_memory_creation_is_separate_and_provenance_aware(self):
+        self.set_payload(proposal("memory.create", {
+            "memory_type": "semantic",
+            "content": "Подтверждённое знание из диалога",
+            "tags": ["agent", "confirmed"],
+        }, risk="medium"))
+        action = self.runtime.agent.propose("Сохрани это знание")
+        self.assertEqual(self.runtime.memory.list(), [])
+        memory = self.runtime.agent.execute(action.proposal_id, approved=True)
+        self.assertEqual(memory.content, "Подтверждённое знание из диалога")
+        self.assertEqual(memory.source, "agent:chronicle")
+        self.assertEqual(memory.tags, ("agent", "confirmed"))
+
+    def test_unknown_action_and_unexpected_arguments_are_rejected(self):
+        self.set_payload(proposal("filesystem.delete", {"path": "x"}))
+        with self.assertRaises(AgentPolicyError):
+            self.runtime.agent.propose("Удалить файл")
+        self.set_payload(proposal("task.create", {
+            "title": "Задача", "shell": "dangerous",
+        }))
+        with self.assertRaises(AgentPolicyError):
+            self.runtime.agent.propose("Создай задачу и выполни shell")
+
+    def test_invalid_risk_or_non_json_response_is_rejected(self):
+        self.set_payload(proposal("task.create", {"title": "Задача"}, risk="critical"))
+        with self.assertRaises(AgentPolicyError):
+            self.runtime.agent.propose("Создай задачу")
+        self.runtime.agent_llm.provider = type(
+            "BrokenProvider", (), {
+                "generate": lambda _self, request: LLMResponse(
+                    request.request_id, "not json", "broken", "model",
+                    datetime.now(timezone.utc).isoformat(), 1, 1,
+                ),
+                "cancel": lambda *_args: None,
+                "health": lambda _self: ProviderHealth(True, "broken", "model"),
+            }
+        )()
+        with self.assertRaises(AgentPolicyError):
+            self.runtime.agent.propose("Сделай что-нибудь")
+
+    def test_active_working_context_is_required_for_context_selection(self):
+        context = self.runtime.working_memory.create_context("Рабочий контекст", "test:user")
+        self.set_payload(proposal("working_memory.select_context", {
+            "context_id": context.context_id,
+        }))
+        action = self.runtime.agent.propose("Выбери рабочий контекст")
+        selected = self.runtime.agent.execute(action.proposal_id, approved=True)
+        self.assertEqual(selected.context_id, context.context_id)
+        self.assertEqual(self.runtime.working_memory.get_current_context().context_id, context.context_id)
+
+    def test_agent_controller_is_registered_as_real_component(self):
+        ids = {item.component_id for item in self.runtime.registry.all()}
+        self.assertIn("agent.controller", ids)
+        self.runtime.registry.validate_dependencies()
+
+
+if __name__ == "__main__":
+    unittest.main()
