@@ -100,6 +100,7 @@ class OllamaProvider:
         self.config = config
         self._cancel_events: dict[str, threading.Event] = {}
         self._in_flight_ids: set[str] = set()
+        self._active_sockets: dict[str, socket.socket] = {}
         self._lock = threading.RLock()
         # Never inherit system proxies or follow redirects with prompt/context payloads.
         self._opener = build_opener(ProxyHandler({}), _NoRedirectHandler())
@@ -176,8 +177,14 @@ class OllamaProvider:
     def cancel(self, request_id: str) -> None:
         with self._lock:
             event = self._cancel_events.get(request_id)
+            active_socket = self._active_sockets.get(request_id)
             if event is not None:
                 event.set()
+            if active_socket is not None:
+                try:
+                    active_socket.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
 
     def generate(self, request: LLMRequest) -> LLMResponse:
         return self.generate_stream(request)
@@ -218,6 +225,7 @@ class OllamaProvider:
             self._in_flight_ids.add(request.request_id)
             if cancel_event.is_set():
                 self._cancel_events.pop(request.request_id, None)
+                self._active_sockets.pop(request.request_id, None)
                 self._in_flight_ids.discard(request.request_id)
                 raise LLMRequestCancelled("LLM request was cancelled before dispatch")
 
@@ -245,32 +253,39 @@ class OllamaProvider:
                 raise ProviderUnavailableError(f"Ollama is unavailable: {exc}") from exc
 
             with response:
-                # Short socket reads keep cancellation responsive while preserving a 5-minute
-                # no-progress deadline for slow local models.
                 try:
-                    response.fp.raw._sock.settimeout(1.0)
-                except (AttributeError, OSError):
-                    pass
-                last_progress = time.monotonic()
+                    active_socket = response.fp.raw._sock
+                except AttributeError:
+                    active_socket = None
+                if active_socket is not None:
+                    with self._lock:
+                        self._active_sockets[request.request_id] = active_socket
+                    if cancel_event.is_set():
+                        try:
+                            active_socket.shutdown(socket.SHUT_RDWR)
+                        except OSError:
+                            pass
+                        raise LLMRequestCancelled("LLM request was cancelled")
                 while True:
                     if cancel_event.is_set():
                         raise LLMRequestCancelled("LLM request was cancelled")
                     try:
                         line = response.readline(self.config.max_response_bytes - total_bytes + 1)
-                    except (socket.timeout, TimeoutError):
-                        if time.monotonic() - last_progress >= self.config.timeout_seconds:
-                            raise ProviderUnavailableError(
-                                f"Ollama stream timed out after {self.config.timeout_seconds:.0f} seconds without data"
-                            )
-                        continue
+                    except (socket.timeout, TimeoutError) as exc:
+                        if cancel_event.is_set():
+                            raise LLMRequestCancelled("LLM request was cancelled") from exc
+                        raise ProviderUnavailableError(
+                            f"Ollama stream timed out after {self.config.timeout_seconds:.0f} seconds without data"
+                        ) from exc
                     except (URLError, OSError) as exc:
+                        if cancel_event.is_set():
+                            raise LLMRequestCancelled("LLM request was cancelled") from exc
                         raise ProviderUnavailableError(f"Ollama stream interrupted: {exc}") from exc
                     if not line:
                         break
                     total_bytes += len(line)
                     if total_bytes > self.config.max_response_bytes:
                         raise ProviderResponseError("Ollama response exceeds configured size limit")
-                    last_progress = time.monotonic()
                     try:
                         payload = json.loads(line.decode("utf-8"))
                     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
