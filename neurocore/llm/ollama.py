@@ -119,7 +119,22 @@ class OllamaProvider:
     def _read_json(self, request: Request, *, timeout_seconds: float | None = None) -> dict:
         try:
             with self._opener.open(request, timeout=timeout_seconds or self.config.timeout_seconds) as response:
+                declared_length = response.headers.get("Content-Length")
+                expected_length = None
+                if declared_length is not None:
+                    try:
+                        expected_length = int(declared_length)
+                    except (TypeError, ValueError) as exc:
+                        raise ProviderResponseError("Ollama returned an invalid Content-Length") from exc
+                    if expected_length < 0:
+                        raise ProviderResponseError("Ollama returned a negative Content-Length")
+                    if expected_length > self.config.max_response_bytes:
+                        raise ProviderResponseError("Ollama response exceeds configured size limit")
                 raw = response.read(self.config.max_response_bytes + 1)
+                if expected_length is not None and len(raw) != expected_length:
+                    raise ProviderUnavailableError(
+                        f"Ollama response ended early: expected {expected_length} bytes, received {len(raw)}"
+                    )
         except HTTPError as exc:
             try:
                 body = exc.read(min(self.config.max_response_bytes, 4096)).decode("utf-8", "replace")
