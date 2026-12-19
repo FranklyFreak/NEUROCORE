@@ -101,6 +101,7 @@ class GoalServiceTests(unittest.TestCase):
             self.runtime.store._connection.execute(
                 "UPDATE goals SET status='completed' WHERE goal_id=?", (parent.goal_id,)
             )
+        self.runtime.store._connection.rollback()
         self.assertEqual(self.runtime.goals.get_goal(parent.goal_id).status, "active")
         self.assertEqual(self.runtime.goals.get_goal(child.goal_id).status, "pending")
         active_child = self.runtime.goals.activate(
