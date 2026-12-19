@@ -108,7 +108,7 @@ class MigrationTests(unittest.TestCase):
                     store._connection.execute(
                         "SELECT COUNT(*) FROM schema_migrations WHERE version IN (8,9,10,11,12)"
                     ).fetchone()[0],
-                    4,
+                    5,
                 )
                 self.assertIn("task_id", {
                     row[1] for row in store._connection.execute("PRAGMA table_info(working_contexts)")
@@ -345,6 +345,114 @@ class MigrationTests(unittest.TestCase):
                 )
             finally:
                 check.close()
+
+    def _create_schema11_database_with_task(self, data_dir):
+        from unittest.mock import patch
+        with patch.object(SQLiteStore, "SCHEMA_VERSION", 11):
+            runtime = NeuroCore(data_dir)
+            task = runtime.tasks.create_task("Persist through B1", "test:migration")
+            runtime.tasks.activate(task.task_id)
+            runtime.tasks.interrupt(task.task_id, "Preserve interruption", "test:migration")
+            runtime.close()
+        return data_dir / "neurocore.sqlite3", task.task_id
+
+    def test_schema11_to12_preserves_tasks_and_creates_verified_checkpoint(self):
+        from unittest.mock import patch
+        with TemporaryDirectory() as temp:
+            data_dir = Path(temp)
+            path, task_id = self._create_schema11_database_with_task(data_dir)
+            with patch.object(SQLiteStore, "SCHEMA_VERSION", 12):
+                store = SQLiteStore(path)
+            try:
+                task = store.get_task(task_id)
+                self.assertEqual(task["status"], "paused")
+                self.assertIsNone(task["goal_id"])
+                self.assertIsNone(task["goal_link_source"])
+                self.assertIsNone(task["goal_linked_at"])
+                self.assertEqual(len(store.task_interruptions(task_id)), 1)
+                self.assertEqual(
+                    store._connection.execute(
+                        "SELECT value FROM metadata WHERE key='schema_version'"
+                    ).fetchone()[0],
+                    "12",
+                )
+                self.assertIsNotNone(store._connection.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='goals'"
+                ).fetchone())
+                self.assertIsNotNone(store._connection.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='goal_status_audit'"
+                ).fetchone())
+            finally:
+                store.close()
+            backups = list(data_dir.glob("neurocore.sqlite3.pre-migration-v11-*.bak"))
+            self.assertEqual(len(backups), 1)
+            backup = sqlite3.connect(backups[0])
+            try:
+                self.assertEqual(backup.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+                self.assertEqual(backup.execute("PRAGMA foreign_key_check").fetchall(), [])
+                self.assertEqual(
+                    backup.execute("SELECT value FROM metadata WHERE key='schema_version'").fetchone()[0],
+                    "11",
+                )
+                self.assertNotIn(
+                    "goal_id", {row[1] for row in backup.execute("PRAGMA table_info(tasks)")}
+                )
+            finally:
+                backup.close()
+
+    def test_schema11_to12_failure_rolls_back_and_keeps_schema11_checkpoint(self):
+        from unittest.mock import patch
+        with TemporaryDirectory() as temp:
+            data_dir = Path(temp)
+            path, task_id = self._create_schema11_database_with_task(data_dir)
+            original = SQLiteStore._migrate_11_to_12
+
+            def fail_after_schema_change(store):
+                original(store)
+                raise RuntimeError("injected B1 migration failure")
+
+            with (
+                patch.object(SQLiteStore, "SCHEMA_VERSION", 12),
+                patch.object(SQLiteStore, "_migrate_11_to_12", fail_after_schema_change),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "injected B1 migration failure"):
+                    SQLiteStore(path)
+            check = sqlite3.connect(path)
+            try:
+                self.assertEqual(
+                    check.execute("SELECT value FROM metadata WHERE key='schema_version'").fetchone()[0],
+                    "11",
+                )
+                self.assertNotIn(
+                    "goal_id", {row[1] for row in check.execute("PRAGMA table_info(tasks)")}
+                )
+                self.assertIsNone(check.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='goals'"
+                ).fetchone())
+                self.assertEqual(
+                    check.execute("SELECT COUNT(*) FROM schema_migrations WHERE version=12").fetchone()[0],
+                    0,
+                )
+                self.assertEqual(check.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+                self.assertEqual(check.execute("PRAGMA foreign_key_check").fetchall(), [])
+                self.assertEqual(
+                    check.execute("SELECT status FROM tasks WHERE task_id=?", (task_id,)).fetchone()[0],
+                    "paused",
+                )
+            finally:
+                check.close()
+            backups = list(data_dir.glob("neurocore.sqlite3.pre-migration-v11-*.bak"))
+            self.assertEqual(len(backups), 1)
+            backup = sqlite3.connect(backups[0])
+            try:
+                self.assertEqual(backup.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+                self.assertEqual(backup.execute("PRAGMA foreign_key_check").fetchall(), [])
+                self.assertEqual(
+                    backup.execute("SELECT value FROM metadata WHERE key='schema_version'").fetchone()[0],
+                    "11",
+                )
+            finally:
+                backup.close()
 
     def test_database_from_newer_schema_is_rejected_without_modification(self):
         with TemporaryDirectory() as temp:
