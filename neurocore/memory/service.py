@@ -137,18 +137,19 @@ class MemoryService:
             operation_id = str(UUID(operation_id))
         except (TypeError, ValueError, AttributeError) as exc:
             raise ValueError("operation_id must be a UUID") from exc
-        link = self.store.reclassify_memory_link(
+        link, applied = self.store.reclassify_memory_link(
             link_id=link_id, relation_kind=relation_kind,
             expected_relation_kind=expected_relation_kind, rationale=rationale,
             actor=source, operation_id=operation_id, direction_confirmed=True,
             audit_id=str(uuid4()),
         )
-        self._emit("memory.association_reclassified", link.link_id,
-                   "Переклассифицирована связь памяти", {
-                       "relation_kind": link.relation_kind,
-                       "expected_relation_kind": expected_relation_kind,
-                       "actor": source, "operation_id": operation_id,
-                   })
+        if applied:
+            self._emit("memory.association_reclassified", link.link_id,
+                       "Переклассифицирована связь памяти", {
+                           "relation_kind": link.relation_kind,
+                           "expected_relation_kind": expected_relation_kind,
+                           "actor": source, "operation_id": operation_id,
+                       })
         return link
 
     def links(self, memory_id: str | None = None) -> list[MemoryLink]:
