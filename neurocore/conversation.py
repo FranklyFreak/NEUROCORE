@@ -95,6 +95,8 @@ class ConversationService:
         cancel_event = Event()
         if self.runtime.cognitive_cycle.snapshot()["state"] != "stopped":
             raise ConversationBusyError("Stop the cognitive cycle before starting a chat request")
+        if self.runtime.agent.is_busy:
+            raise ConversationBusyError("Finish or cancel the agent proposal before starting a chat request")
         with self._lock:
             if self._closed:
                 raise RuntimeError("Conversation service is closed")
