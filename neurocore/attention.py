@@ -201,6 +201,18 @@ class AttentionService:
         event_context_id = event.data.get("context_id")
         if event_context_id is not None and event_context_id != current.context_id:
             return
-        self.recompute(
-            "state_change:" + event.event_type,
-        )
+        if event.event_type.startswith("task.") and event_context_id is None:
+            task_id = event.data.get("task_id")
+            if task_id is not None and task_id != current.task_id:
+                return
+        if event.event_type.startswith("goal."):
+            if current.task_id is None:
+                return
+            try:
+                linked_task = self.tasks.get_task(current.task_id)
+            except KeyError:
+                return
+            goal_id = event.data.get("goal_id")
+            if goal_id is not None and goal_id != linked_task.goal_id:
+                return
+        self.recompute("state_change:" + event.event_type)
