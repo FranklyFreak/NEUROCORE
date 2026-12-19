@@ -369,11 +369,17 @@ class MainWindow(QMainWindow):
         self.working_context_list = QListWidget()
         self.working_context_list.currentItemChanged.connect(self._working_context_changed)
         left_layout.addWidget(QLabel("СОХРАНЁННЫЕ КОНТЕКСТЫ")); left_layout.addWidget(self.working_context_list, 1)
+        self.working_current_context_status = QLabel()
+        self.working_current_context_status.setWordWrap(True)
+        left_layout.addWidget(self.working_current_context_status)
         context_actions = QHBoxLayout()
+        self.working_context_select_current = QPushButton("Установить текущим")
+        self.working_context_select_current.clicked.connect(self._select_current_working_context)
         self.working_context_pause = QPushButton("Пауза / продолжить")
         self.working_context_pause.clicked.connect(self._toggle_working_context)
         self.working_context_close = QPushButton("Закрыть контекст")
         self.working_context_close.clicked.connect(self._close_working_context)
+        context_actions.addWidget(self.working_context_select_current)
         context_actions.addWidget(self.working_context_pause); context_actions.addWidget(self.working_context_close)
         left_layout.addLayout(context_actions)
 
@@ -437,16 +443,31 @@ class MainWindow(QMainWindow):
     def refresh_working_memory(self, *_args, selected_context: str | None = None) -> None:
         previous = selected_context or (self.working_context_list.currentItem().data(Qt.ItemDataRole.UserRole) if self.working_context_list.currentItem() else None)
         self.working_context_list.blockSignals(True); self.working_context_list.clear(); selected = None
+        current_context = self.runtime.working_memory.get_current_context()
+        current_context_id = current_context.context_id if current_context else None
         for context in self.runtime.working_memory.list_contexts():
             active_count = len(self.runtime.working_memory.list_items(context.context_id, "active"))
             status_label = {"active": "активен", "paused": "пауза", "closed": "закрыт"}.get(context.status, context.status)
-            row = QListWidgetItem(f"[{status_label}] {context.name} · {active_count}/{context.capacity}")
+            current_marker = " · ТЕКУЩИЙ" if context.context_id == current_context_id else ""
+            row = QListWidgetItem(f"[{status_label}] {context.name} · {active_count}/{context.capacity}{current_marker}")
             row.setData(Qt.ItemDataRole.UserRole, context.context_id); self.working_context_list.addItem(row)
             if context.context_id == previous: selected = row
         if selected: self.working_context_list.setCurrentItem(selected)
         elif self.working_context_list.count(): self.working_context_list.setCurrentRow(0)
         self.working_context_list.blockSignals(False)
         self._working_context_changed()
+
+    def _select_current_working_context(self) -> None:
+        context_id = self._selected_working_context()
+        if not context_id:
+            return
+        try:
+            context = self.runtime.working_memory.select_current_context(
+                context_id, "user:desktop_interface",
+            )
+            self.refresh_working_memory(selected_context=context.context_id)
+        except Exception as exc:
+            QMessageBox.warning(self, "Не удалось выбрать текущий контекст", str(exc))
 
     def _selected_working_context(self) -> str | None:
         row = self.working_context_list.currentItem()
@@ -459,12 +480,24 @@ class MainWindow(QMainWindow):
     def _working_context_changed(self, *_args) -> None:
         context_id = self._selected_working_context()
         self.working_item_list.clear()
+        current_context = self.runtime.working_memory.get_current_context()
+        current_context_id = current_context.context_id if current_context else None
         if not context_id:
             self.working_item_details.clear()
+            self.working_current_context_status.setText(
+                f"Текущий контекст: {current_context.name}" if current_context else "Текущий контекст не выбран."
+            )
+            self.working_context_select_current.setEnabled(False)
             self.working_context_pause.setEnabled(False); self.working_context_close.setEnabled(False)
             self.working_add_text.setEnabled(False); self.working_add_ref.setEnabled(False)
             return
         context = self.runtime.working_memory.get_context(context_id)
+        is_current = context.context_id == current_context_id
+        self.working_current_context_status.setText(
+            f"Текущий контекст: {current_context.name}" if current_context else "Текущий контекст не выбран."
+        )
+        self.working_context_select_current.setText("Уже текущий" if is_current else "Установить текущим")
+        self.working_context_select_current.setEnabled(context.status == "active" and not is_current)
         self.working_context_pause.setText("Продолжить" if context.status == "paused" else "Пауза")
         self.working_context_pause.setEnabled(context.status != "closed")
         self.working_context_close.setEnabled(context.status != "closed")
