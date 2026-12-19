@@ -18,6 +18,8 @@ from neurocore.llm.ollama import (
 class OllamaTestHandler(BaseHTTPRequestHandler):
     mode = "ok"
     started = threading.Event()
+    headers_sent = threading.Event()
+    release_stream = threading.Event()
     last_request = None
 
     def log_message(self, *_args):
@@ -42,7 +44,17 @@ class OllamaTestHandler(BaseHTTPRequestHandler):
         mode = self.__class__.mode
         if mode == "delay":
             time.sleep(0.15)
-        if mode == "stream_delay":
+        if mode == "stream_wait":
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-ndjson")
+            self.end_headers()
+            self.__class__.headers_sent.set()
+            self.__class__.release_stream.wait(timeout=3)
+            try:
+                self.wfile.write(b'{"model":"chronicle:latest","message":{"content":"late"},"done":true}\\n')
+            except BrokenPipeError:
+                pass
+        elif mode == "stream_delay":
             self.send_response(200)
             self.send_header("Content-Type", "application/x-ndjson")
             self.end_headers()
@@ -91,6 +103,8 @@ class OllamaProviderTests(unittest.TestCase):
     def setUp(self):
         OllamaTestHandler.mode = "ok"
         OllamaTestHandler.started.clear()
+        OllamaTestHandler.headers_sent.clear()
+        OllamaTestHandler.release_stream.clear()
         OllamaTestHandler.last_request = None
 
     def _provider(self, **kwargs):
@@ -141,7 +155,29 @@ class OllamaProviderTests(unittest.TestCase):
         self.assertGreaterEqual(response.ttft_ms, 0)
         self.assertGreaterEqual(response.duration_ms, response.ttft_ms)
 
-    def test_stream_survives_temporary_socket_read_timeout(self):
+    def test_cancel_interrupts_an_active_stream_socket(self):
+        provider = self._provider(timeout_seconds=10.0)
+        OllamaTestHandler.mode = "stream_wait"
+        request = LLMRequest("hello", "system")
+        errors = []
+
+        def run():
+            try:
+                provider.generate(request)
+            except Exception as exc:
+                errors.append(exc)
+
+        worker = threading.Thread(target=run)
+        worker.start()
+        self.assertTrue(OllamaTestHandler.headers_sent.wait(timeout=2))
+        provider.cancel(request.request_id)
+        worker.join(timeout=2)
+        OllamaTestHandler.release_stream.set()
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(len(errors), 1)
+        self.assertIsInstance(errors[0], LLMRequestCancelled)
+
+    def test_stream_survives_quiet_socket_interval(self):
         provider = self._provider(timeout_seconds=3.0)
         OllamaTestHandler.mode = "stream_delay"
         received = []
