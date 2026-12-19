@@ -56,6 +56,7 @@ class AgentController:
         "working_memory.remove_item", "working_memory.route_item",
         "memory.update", "memory.archive", "memory.associate", "memory.reclassify_association",
         "concept.add_alias", "concept.link_memory", "concept.relate",
+        "consolidation.extract_candidates", "consolidation.analyze_candidates",
         "consolidation.review_candidate",
     }
     ACTION_GUIDE = {
