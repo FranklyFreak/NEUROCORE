@@ -127,6 +127,10 @@ class AttentionServiceTests(unittest.TestCase):
         self.runtime.working_memory.select_current_context(self.context.context_id, "user")
         self.assertEqual(self.runtime.working_memory.get_item(second.item_id).focus_source, "automatic")
         self.runtime.store._connection.execute(
+            "UPDATE working_items SET priority=1.0 WHERE item_id=?", (first.item_id,)
+        )
+        self.runtime.store._connection.commit()
+        self.runtime.store._connection.execute(
             """CREATE TRIGGER test_fail_attention_audit BEFORE INSERT ON attention_decisions
                BEGIN SELECT RAISE(ABORT, 'injected attention audit failure'); END"""
         )
@@ -135,6 +139,48 @@ class AttentionServiceTests(unittest.TestCase):
             self.runtime.attention.recompute()
         self.assertEqual(self.runtime.working_memory.get_item(second.item_id).focus_source, "automatic")
         self.assertFalse(self.runtime.working_memory.get_item(first.item_id).focused)
+
+    def test_tie_break_is_stable_and_independent_of_sqlite_row_order(self):
+        first = self.runtime.working_memory.add_text(
+            self.context.context_id, "Первый ID", "test:user", priority=0.5,
+        )
+        second = self.runtime.working_memory.add_text(
+            self.context.context_id, "Второй ID", "test:user", priority=0.5,
+        )
+        same_time = "2026-12-19T00:00:00+00:00"
+        self.runtime.store._connection.execute(
+            "UPDATE working_items SET created_at=?,updated_at=? WHERE item_id IN (?,?)",
+            (same_time, same_time, first.item_id, second.item_id),
+        )
+        self.runtime.store._connection.commit()
+        self.runtime.working_memory.select_current_context(self.context.context_id, "user")
+        expected = min(first.item_id, second.item_id)
+        self.assertEqual(self.runtime.attention.evaluate().selected_item_id, expected)
+
+    def test_task_and_goal_changes_refresh_context_relevance(self):
+        task = self.runtime.tasks.create_task("Активная работа", "test:user")
+        goal = self.runtime.goals.create_goal("Активная цель", "test:user")
+        self.runtime.goals.activate(goal.goal_id, "test:user", "Начинаем")
+        self.runtime.tasks.assign_goal(task.task_id, goal.goal_id, "test:user")
+        self.runtime.tasks.activate(task.task_id)
+        self.runtime.tasks.attach_context(task.task_id, self.context.context_id)
+        item = self.runtime.working_memory.add_text(
+            self.context.context_id, "Элемент активной работы", "test:user",
+        )
+        self.runtime.working_memory.select_current_context(self.context.context_id, "user")
+        self.assertTrue(self.runtime.attention.evaluate().active_work_relevance)
+        before = len(self.runtime.attention.decisions(self.context.context_id))
+        self.runtime.goals.complete(goal.goal_id, "test:user", "Цель достигнута")
+        after = self.runtime.attention.decisions(self.context.context_id)
+        self.assertGreater(len(after), before)
+        self.assertFalse(self.runtime.attention.evaluate().active_work_relevance)
+        self.assertEqual(self.runtime.working_memory.get_item(item.item_id).focus_source, "automatic")
+
+    def test_inactive_context_cannot_be_selected(self):
+        self.runtime.working_memory.set_context_status(self.context.context_id, "paused")
+        with self.assertRaisesRegex(ValueError, "только активный контекст"):
+            self.runtime.working_memory.select_current_context(self.context.context_id, "user")
+        self.assertIsNone(self.runtime.working_memory.get_current_context())
 
     def test_priority_change_recomputes_focus_and_records_real_candidates(self):
         first = self.runtime.working_memory.add_text(
