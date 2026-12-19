@@ -192,6 +192,11 @@ class AgentControllerTests(unittest.TestCase):
         with self.assertRaises(AgentPolicyError):
             self.runtime.agent.execute(action.proposal_id, approved=False)
         self.runtime.agent.set_auto_allowed("task.create", True)
+        self.assertTrue(any(
+            event["event_type"] == "agent.permission_changed"
+            and event["data"].get("action_type") == "task.create"
+            for event in self.runtime.store.recent_events(100)
+        ))
         task = self.runtime.agent.execute(action.proposal_id, approved=False)
         self.assertEqual(task.title, "Автоматическая задача")
         self.runtime.agent.set_auto_allowed("memory.create", True)
