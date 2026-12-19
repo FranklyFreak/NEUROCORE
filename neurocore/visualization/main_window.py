@@ -851,6 +851,7 @@ class MainWindow(QMainWindow):
         )
 
     def refresh_activity(self) -> None:
+        self.chat_tab.refresh_connection_state()
         events = self.runtime.store.recent_events(40)
         self.active_ids = {item["source_id"] for item in events[:8]}
         lines = []
