@@ -72,6 +72,20 @@ class GoalServiceTests(unittest.TestCase):
                 "Late child", "test:user", parent_goal_id=parent.goal_id,
             )
 
+    def test_sql_rejects_children_of_terminal_parent(self):
+        parent = self.runtime.goals.create_goal("Terminal parent", "test:user")
+        self.runtime.goals.cancel(
+            parent.goal_id, "test:user", "No longer needed", str(uuid4()), "pending"
+        )
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "terminal goal"):
+            self.runtime.store._connection.execute(
+                """INSERT INTO goals(
+                    goal_id,title,status,parent_goal_id,source,created_at,updated_at,metadata_json
+                ) VALUES(?,?,'pending',?,?,datetime('now'),datetime('now'),'{}')""",
+                (str(uuid4()), "Forbidden child", parent.goal_id, "test:sql"),
+            )
+        self.runtime.store._connection.rollback()
+
     def test_sql_constraints_prevent_self_parent_and_reparenting(self):
         goal = self.runtime.goals.create_goal("Stable parent", "test:user")
         self_parent_id = str(uuid4())
