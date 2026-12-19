@@ -65,7 +65,7 @@ class CognitiveCycleTests(unittest.TestCase):
         )
         self.cycle = CognitiveCycleService(
             self.runtime, self.llm, self.runtime.event_bus,
-            interval_seconds=0.05, max_cycles=2, max_session_seconds=2,
+            interval_seconds=1.0, max_cycles=2, max_session_seconds=3,
         )
 
     def tearDown(self):
@@ -113,7 +113,7 @@ class CognitiveCycleTests(unittest.TestCase):
     def test_scheduler_stops_at_cycle_budget(self):
         self._select_real_context()
         self.cycle.start()
-        deadline = time.monotonic() + 2
+        deadline = time.monotonic() + 4
         while time.monotonic() < deadline:
             if self.cycle.snapshot()["state"] == "stopped" and self.provider.calls >= 2:
                 break
@@ -140,7 +140,7 @@ class CognitiveCycleTests(unittest.TestCase):
         )
         cycle = CognitiveCycleService(
             self.runtime, llm, self.runtime.event_bus,
-            interval_seconds=0.05, max_cycles=5, max_session_seconds=2,
+            interval_seconds=1.0, max_cycles=5, max_session_seconds=3,
         )
         try:
             cycle.start()

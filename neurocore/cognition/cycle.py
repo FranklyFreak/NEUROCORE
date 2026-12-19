@@ -287,6 +287,9 @@ class CognitiveCycleService:
                 self._condition.notify_all()
 
     def start(self) -> None:
+        config = getattr(self.llm_service.provider, "config", None)
+        if config is not None and not config.enabled:
+            raise CognitiveCycleError("Chronicle provider is disabled")
         with self._condition:
             if self._closed:
                 raise CognitiveCycleError("Cognitive cycle service is closed")
@@ -303,8 +306,7 @@ class CognitiveCycleService:
                 daemon=False,
             )
             thread = self._scheduler_thread
-        thread.start()
-        self._record(
+        if not self._record(
             "cognition.cycle.scheduler_started",
             "Планировщик когнитивного цикла запущен",
             {
@@ -312,7 +314,23 @@ class CognitiveCycleService:
                 "max_cycles": self.max_cycles,
                 "max_session_seconds": self.max_session_seconds,
             },
-        )
+        ):
+            with self._condition:
+                self._state = "stopped"
+                self._scheduler_thread = None
+            raise CycleJournalError("Could not persist scheduler start event")
+        try:
+            thread.start()
+        except Exception:
+            with self._condition:
+                self._state = "stopped"
+                self._scheduler_thread = None
+            self._record(
+                "cognition.cycle.scheduler_start_failed",
+                "Не удалось запустить планировщик когнитивного цикла",
+                {},
+            )
+            raise
 
     def _run_loop(self) -> None:
         try:
