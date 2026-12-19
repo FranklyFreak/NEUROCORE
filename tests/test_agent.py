@@ -159,6 +159,33 @@ class AgentControllerTests(unittest.TestCase):
         self.assertEqual(decision.context_id, context.context_id)
         self.assertEqual(decision.selected_item_id, item.item_id)
 
+    def test_agent_can_add_real_working_memory_item(self):
+        context = self.runtime.working_memory.create_context("Контекст агента", "test:user")
+        self.set_payload(proposal("working_memory.add_text", {
+            "context_id": context.context_id,
+            "content": "Реальная запись Хроники",
+            "priority": 0.8,
+        }))
+        action = self.runtime.agent.propose("Добавь запись в рабочую память")
+        item = self.runtime.agent.execute(action.proposal_id, approved=True)
+        self.assertEqual(item.content, "Реальная запись Хроники")
+        self.assertEqual(item.source, "agent:chronicle")
+        self.assertEqual(item.priority, 0.8)
+
+    def test_agent_can_create_normalized_concept(self):
+        self.set_payload(proposal("concept.create", {
+            "canonical_name": "Когнитивный контроль",
+            "description": "Управление ограниченными когнитивными действиями",
+        }))
+        action = self.runtime.agent.propose("Создай понятие")
+        concept = self.runtime.agent.execute(action.proposal_id, approved=True)
+        self.assertEqual(concept.canonical_name, "Когнитивный контроль")
+        self.assertEqual(concept.source, "agent:chronicle")
+        self.assertEqual(
+            self.runtime.knowledge.find_concept("когнитивный контроль").concept_id,
+            concept.concept_id,
+        )
+
     def test_agent_controller_is_registered_as_real_component(self):
         ids = {item.component_id for item in self.runtime.registry.all()}
         self.assertIn("agent.controller", ids)
