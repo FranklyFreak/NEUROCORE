@@ -131,6 +131,14 @@ class WorkingMemoryTests(unittest.TestCase):
 
     def test_schema_six_database_gets_working_memory_tables_without_losing_memory(self) -> None:
         memory = self.runtime.memory.create("semantic", "Существующая долговременная запись", "test")
+        self.runtime.store._connection.execute("DROP TRIGGER IF EXISTS trg_memory_links_no_legacy_insert")
+        self.runtime.store._connection.execute("DROP TRIGGER IF EXISTS trg_memory_links_no_typed_to_legacy")
+        self.runtime.store._connection.execute("DROP INDEX IF EXISTS uq_memory_links_typed_directed")
+        self.runtime.store._connection.execute("DROP INDEX IF EXISTS uq_memory_links_typed_symmetric")
+        self.runtime.store._connection.execute("DROP INDEX IF EXISTS idx_memory_link_reclassification_audit_link")
+        self.runtime.store._connection.execute("DROP TABLE IF EXISTS memory_link_reclassification_audit")
+        self.runtime.store._connection.execute("ALTER TABLE memory_links DROP COLUMN relation_kind")
+        self.runtime.store._connection.execute("DROP TABLE IF EXISTS schema_migrations")
         self.runtime.store._connection.execute("UPDATE metadata SET value='6' WHERE key='schema_version'")
         self.runtime.store._connection.commit()
         self.runtime.store._connection.execute("DROP TABLE working_routes")
@@ -141,7 +149,7 @@ class WorkingMemoryTests(unittest.TestCase):
         self.runtime = NeuroCore(self.data_dir)
         self.assertEqual(self.runtime.memory.get(memory.memory_id).content, "Существующая долговременная запись")
         self.assertEqual(self.runtime.store._connection.execute(
-            "SELECT value FROM metadata WHERE key='schema_version'").fetchone()[0], "10")
+            "SELECT value FROM metadata WHERE key='schema_version').fetchone()[0], "11")
         self.assertEqual(self.runtime.working_memory.list_contexts(), [])
 
 
