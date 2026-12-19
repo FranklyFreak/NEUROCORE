@@ -256,7 +256,7 @@ class OllamaProvider:
                     if cancel_event.is_set():
                         raise LLMRequestCancelled("LLM request was cancelled")
                     try:
-                        line = response.readline()
+                        line = response.readline(self.config.max_response_bytes - total_bytes + 1)
                     except (socket.timeout, TimeoutError):
                         if time.monotonic() - last_progress >= self.config.timeout_seconds:
                             raise ProviderUnavailableError(
