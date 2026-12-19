@@ -38,6 +38,7 @@ class WorkingItem:
     memory_id: str | None
     priority: float
     focused: bool
+    focus_source: str | None
     status: str
     position: int
     created_at: str
@@ -80,15 +81,52 @@ class WorkingMemoryService:
     def get_context(self, context_id: str) -> WorkingContext:
         return WorkingContext(**self.store.get_working_context(context_id))
 
+    def get_current_context(self) -> WorkingContext | None:
+        row = self.store.get_current_working_context()
+        return WorkingContext(**row) if row is not None else None
+
+    def select_current_context(self, context_id: str, source: str) -> WorkingContext:
+        source = source.strip()
+        if not source:
+            raise ValueError("Источник выбора текущего контекста обязателен")
+        row = self.store.select_current_working_context(context_id)
+        if row is None:
+            raise RuntimeError("Хранилище не вернуло выбранный контекст")
+        self._emit(
+            "working_memory.current_context_selected", "working_memory.service",
+            "Current working-memory context selected",
+            {"context_id": context_id, "source": source},
+        )
+        return WorkingContext(**row)
+
+    def clear_current_context(self, source: str) -> None:
+        source = source.strip()
+        if not source:
+            raise ValueError("Источник очистки текущего контекста обязателен")
+        previous = self.get_current_context()
+        self.store.select_current_working_context(None)
+        self._emit(
+            "working_memory.current_context_cleared", "working_memory.service",
+            "Current working-memory context cleared",
+            {"previous_context_id": previous.context_id if previous else None, "source": source},
+        )
+
     def set_context_status(self, context_id: str, status: str) -> WorkingContext:
         if status not in self.CONTEXT_STATUSES:
             raise ValueError("Недопустимый статус контекста")
         current = self.get_context(context_id)
         if current.status == "closed" and status != "closed":
             raise ValueError("Закрытый контекст нельзя повторно активировать")
+        selected = self.get_current_context()
         context = self.store.update_working_context_status(context_id, status)
         self._emit(f"working_memory.context_{status}", "working_memory.service",
                    f"Working-memory context {status}", {"context_id": context_id})
+        if selected is not None and selected.context_id == context_id and status != "active":
+            self._emit(
+                "working_memory.current_context_cleared", "working_memory.service",
+                "Current context cleared because its status changed",
+                {"previous_context_id": context_id, "source": "context_status"},
+            )
         return WorkingContext(**context)
 
     def add_text(self, context_id: str, content: str, source: str,
@@ -131,12 +169,31 @@ class WorkingMemoryService:
     def focus(self, item_id: str) -> WorkingItem:
         row = self.store.focus_working_item(item_id)
         self._emit("working_memory.focus_changed", "working_memory.service",
-                   "Working-memory focus changed", {"context_id": row["context_id"], "item_id": item_id})
+                   "Manual working-memory focus changed",
+                   {"context_id": row["context_id"], "item_id": item_id, "focus_source": "manual"})
         return WorkingItem(**row)
+
+    def clear_focus(self, context_id: str, source: str) -> WorkingItem | None:
+        source = source.strip()
+        if not source:
+            raise ValueError("Источник очистки фокуса обязателен")
+        row = self.store.clear_working_item_focus(context_id)
+        self._emit(
+            "working_memory.focus_cleared", "working_memory.service",
+            "Working-memory focus explicitly cleared",
+            {"context_id": context_id, "item_id": row["item_id"] if row else None, "source": source},
+        )
+        return WorkingItem(**row) if row is not None else None
 
     def set_priority(self, item_id: str, priority: float) -> WorkingItem:
         self._validate_priority(priority)
-        return WorkingItem(**self.store.update_working_item_priority(item_id, priority))
+        item = WorkingItem(**self.store.update_working_item_priority(item_id, priority))
+        self._emit(
+            "working_memory.item_priority_changed", "working_memory.service",
+            "Working-memory item priority changed",
+            {"context_id": item.context_id, "item_id": item_id, "priority": priority},
+        )
+        return item
 
     def remove_item(self, item_id: str) -> WorkingItem:
         row = self.store.remove_working_item(item_id)
