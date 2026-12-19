@@ -38,6 +38,7 @@ class AgentController:
         "task.create",
         "working_memory.add_text",
         "working_memory.select_context",
+        "working_memory.set_priority",
         "memory.create",
         "concept.create",
         "attention.recompute",
@@ -106,7 +107,7 @@ class AgentController:
             "\"intent\": string, \"rationale\": string, "
             "\"expected_effect\": string, \"risk\": \"low\"|\"medium\"|\"high\"}. "
             "Разрешённые action_type: goal.create, task.create, working_memory.add_text, "
-            "working_memory.select_context, memory.create, concept.create, attention.recompute. "
+            "working_memory.select_context, working_memory.set_priority, memory.create, concept.create, attention.recompute. "
             "Если действие не требуется или фактов недостаточно, верни "
             "{\"action_type\":\"none\",\"arguments\":{},\"intent\":\"...\","
             "\"rationale\":\"...\",\"expected_effect\":\"no change\",\"risk\":\"low\"}. "
@@ -185,6 +186,7 @@ class AgentController:
             "task.create": ({"title", "description", "priority"}, {"title"}),
             "working_memory.add_text": ({"context_id", "content", "priority"}, {"context_id", "content"}),
             "working_memory.select_context": ({"context_id"}, {"context_id"}),
+            "working_memory.set_priority": ({"item_id", "priority"}, {"item_id", "priority"}),
             "memory.create": ({"memory_type", "content", "tags"}, {"memory_type", "content"}),
             "concept.create": ({"canonical_name", "description"}, {"canonical_name"}),
             "attention.recompute": (set(), set()),
@@ -199,6 +201,10 @@ class AgentController:
             if key in {"title", "description", "desired_outcome", "content", "canonical_name", "context_id", "parent_goal_id", "memory_type"}:
                 if value is not None and (not isinstance(value, str) or len(value) > 8000):
                     raise AgentPolicyError(f"Invalid string argument: {key}")
+        if action_type == "working_memory.set_priority":
+            priority = args["priority"]
+            if isinstance(priority, bool) or not isinstance(priority, (int, float)) or not 0 <= priority <= 1:
+                raise AgentPolicyError("Working-memory priority must be between 0 and 1")
         if action_type == "task.create":
             priority = args.get("priority", 0.5)
             if isinstance(priority, bool) or not isinstance(priority, (int, float)) or not 0 <= priority <= 1:
@@ -266,6 +272,12 @@ class AgentController:
                 if context.status != "active":
                     raise AgentPolicyError("Only an active working context can be selected")
                 result = self.runtime.working_memory.select_current_context(context.context_id, self.SOURCE)
+            elif proposal.action_type == "working_memory.set_priority":
+                current = self.runtime.working_memory.get_current_context()
+                item = self.runtime.working_memory.get_item(args["item_id"])
+                if current is None or item.context_id != current.context_id or item.status != "active":
+                    raise AgentPolicyError("Priority can only be changed for an active item in the current context")
+                result = self.runtime.working_memory.set_priority(item.item_id, float(args["priority"]))
             elif proposal.action_type == "memory.create":
                 result = self.runtime.memory.create(
                     args["memory_type"], args["content"], self.SOURCE,
