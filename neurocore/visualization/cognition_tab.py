@@ -333,6 +333,7 @@ class CognitiveCycleTab(QWidget):
         self.discover_button.setEnabled(not self._busy)
         self.connect_button.setEnabled(not self._busy and not connected and self.model_combo.count() > 0)
         self.disconnect_button.setEnabled(not self._busy and connected)
+        self.no_thinking_checkbox.setEnabled(not self._busy and not connected)
         self.once_button.setEnabled(not self._busy and connected and state == "stopped")
         self.start_button.setEnabled(not self._busy and connected and state == "stopped")
         self.pause_button.setEnabled(state == "running")
