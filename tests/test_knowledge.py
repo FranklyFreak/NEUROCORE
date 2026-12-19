@@ -8,6 +8,19 @@ from neurocore.core.runtime import NeuroCore
 from neurocore.knowledge_models import CONCEPT_RELATION_TYPES
 
 
+def _downgrade_memory_associations_to_pre_b0(connection):
+    connection.execute("DROP TRIGGER IF EXISTS trg_memory_links_no_legacy_insert")
+    connection.execute("DROP TRIGGER IF EXISTS trg_memory_links_no_typed_to_legacy")
+    connection.execute("DROP INDEX IF EXISTS uq_memory_links_typed_directed")
+    connection.execute("DROP INDEX IF EXISTS uq_memory_links_typed_symmetric")
+    connection.execute("DROP INDEX IF EXISTS idx_memory_link_reclassification_audit_link")
+    connection.execute("DROP TABLE IF EXISTS memory_link_reclassification_audit")
+    columns = {row[1] for row in connection.execute("PRAGMA table_info(memory_links)")}
+    if "relation_kind" in columns:
+        connection.execute("ALTER TABLE memory_links DROP COLUMN relation_kind")
+    connection.execute("DROP TABLE IF EXISTS schema_migrations")
+
+
 class KnowledgeTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temp_dir = TemporaryDirectory()
@@ -100,6 +113,7 @@ class KnowledgeTests(unittest.TestCase):
         self.runtime.close()
         connection = sqlite3.connect(data_dir / "neurocore.sqlite3")
         connection.execute("DROP TABLE IF EXISTS memory_embeddings")
+        _downgrade_memory_associations_to_pre_b0(connection)
         connection.execute("UPDATE metadata SET value='4' WHERE key='schema_version'")
         connection.commit(); connection.close()
         self.runtime = NeuroCore(data_dir)
@@ -109,13 +123,14 @@ class KnowledgeTests(unittest.TestCase):
         ).fetchone())
         self.assertEqual(self.runtime.store._connection.execute(
             "SELECT value FROM metadata WHERE key='schema_version'"
-        ).fetchone()[0], "10")
+        ).fetchone()[0], "11")
 
     def test_v5_database_upgrade_adds_consolidation_tables_without_changing_memory(self) -> None:
         memory = self.runtime.memory.create("semantic", "Сохранённое знание до обновления", "test:user")
         data_dir = self.data_dir
         self.runtime.close()
         connection = sqlite3.connect(data_dir / "neurocore.sqlite3")
+        _downgrade_memory_associations_to_pre_b0(connection)
         connection.execute("UPDATE metadata SET value='5' WHERE key='schema_version'")
         connection.commit(); connection.close()
         self.runtime = NeuroCore(data_dir)
@@ -138,6 +153,7 @@ class KnowledgeTests(unittest.TestCase):
         connection = sqlite3.connect(db_path)
         for table in ("memory_embeddings", "concept_relations", "memory_concepts", "concept_aliases", "concepts"):
             connection.execute(f"DROP TABLE IF EXISTS {table}")
+        _downgrade_memory_associations_to_pre_b0(connection)
         connection.execute("UPDATE metadata SET value='3' WHERE key='schema_version'")
         connection.commit(); connection.close()
         self.runtime = NeuroCore(data_dir)
