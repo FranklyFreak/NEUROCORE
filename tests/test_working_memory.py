@@ -152,6 +152,8 @@ class WorkingMemoryTests(unittest.TestCase):
         self.assertEqual(evicted.status, "evicted")
         self.assertEqual(evicted.content, "Первый элемент")
         self.assertEqual(incoming.status, "active")
+        self.assertEqual(incoming.evicted_item_id, first.item_id)
+        self.assertEqual(incoming.capacity_decision, "capacity_eviction")
         self.assertEqual(self.runtime.working_memory.get_item(second.item_id).status, "active")
         audit = next(
             row for row in self.runtime.working_memory.add_operations(self.context.context_id)
