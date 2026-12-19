@@ -32,3 +32,6 @@ jobs:
         run: python -m compileall -q neurocore tests
       - name: Run unit tests
         run: python -m unittest discover -s tests -v
+      - name: Benchmark semantic-memory scaling (synthetic fixtures only)
+        if: matrix.python-version == '3.14'
+        run: python benchmarks/semantic_memory_benchmark.py --memories 10000 --dimensions 384 --indexed-fraction 0.9
