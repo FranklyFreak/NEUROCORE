@@ -8,7 +8,7 @@ import time
 from dataclasses import dataclass
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 from neurocore.llm.contracts import LLMRequest, LLMResponse, ProviderHealth
 
@@ -85,6 +85,11 @@ def _validate_endpoint(endpoint: str, allow_lan: bool) -> None:
         raise ValueError("Invalid Ollama endpoint port")
 
 
+class _NoRedirectHandler(HTTPRedirectHandler):
+    def redirect_request(self, *_args, **_kwargs):
+        return None
+
+
 class OllamaProvider:
     """Calls Ollama /api/chat only; no tool definitions or Runtime access are exposed."""
 
@@ -94,6 +99,8 @@ class OllamaProvider:
         self.config = config
         self._cancel_events: dict[str, threading.Event] = {}
         self._lock = threading.RLock()
+        # Never inherit system proxies or follow redirects with prompt/context payloads.
+        self._opener = build_opener(ProxyHandler({}), _NoRedirectHandler())
 
     def _ensure_enabled(self) -> None:
         if not self.config.enabled:
@@ -104,7 +111,7 @@ class OllamaProvider:
 
     def _read_json(self, request: Request) -> dict:
         try:
-            with urlopen(request, timeout=self.config.timeout_seconds) as response:
+            with self._opener.open(request, timeout=self.config.timeout_seconds) as response:
                 raw = response.read(self.config.max_response_bytes + 1)
         except HTTPError as exc:
             body = exc.read(min(self.config.max_response_bytes, 4096)).decode("utf-8", "replace")
