@@ -520,6 +520,115 @@ class MigrationTests(unittest.TestCase):
             finally:
                 check.close()
 
+    def _create_schema12_database_with_legacy_focus(self, data_dir):
+        from unittest.mock import patch
+        with patch.object(SQLiteStore, "SCHEMA_VERSION", 12):
+            runtime = NeuroCore(data_dir)
+            context = runtime.working_memory.create_context("Legacy focus context", "test:migration")
+            item = runtime.working_memory.add_text(context.context_id, "Previously focused item", "test:migration")
+            runtime.store._connection.execute(
+                "UPDATE working_items SET focused=1 WHERE item_id=?", (item.item_id,)
+            )
+            runtime.store._connection.commit()
+            runtime.close()
+        return data_dir / "neurocore.sqlite3", context.context_id, item.item_id
+
+    def test_schema12_to13_preserves_legacy_focus_and_creates_verified_checkpoint(self):
+        with TemporaryDirectory() as temp:
+            data_dir = Path(temp)
+            path, context_id, item_id = self._create_schema12_database_with_legacy_focus(data_dir)
+            store = SQLiteStore(path)
+            try:
+                self.assertEqual(
+                    store._connection.execute(
+                        "SELECT value FROM metadata WHERE key='schema_version'"
+                    ).fetchone()[0],
+                    "13",
+                )
+                state = store._connection.execute(
+                    "SELECT current_context_id FROM working_memory_state WHERE singleton_id=1"
+                ).fetchone()
+                self.assertIsNone(state[0])
+                item = store.get_working_item(item_id)
+                self.assertTrue(item["focused"])
+                self.assertEqual(item["focus_source"], "legacy")
+                self.assertEqual(store.get_working_context(context_id)["status"], "active")
+                self.assertEqual(store._connection.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+                self.assertEqual(store._connection.execute("PRAGMA foreign_key_check").fetchall(), [])
+            finally:
+                store.close()
+            backups = list(data_dir.glob("neurocore.sqlite3.pre-migration-v12-*.bak"))
+            self.assertEqual(len(backups), 1)
+            backup = sqlite3.connect(backups[0])
+            try:
+                self.assertEqual(backup.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+                self.assertEqual(backup.execute("PRAGMA foreign_key_check").fetchall(), [])
+                self.assertEqual(
+                    backup.execute("SELECT value FROM metadata WHERE key='schema_version'").fetchone()[0],
+                    "12",
+                )
+                self.assertNotIn(
+                    "focus_source", {row[1] for row in backup.execute("PRAGMA table_info(working_items)")}
+                )
+            finally:
+                backup.close()
+
+    def test_schema12_to13_failure_rolls_back_all_attention_schema(self):
+        with TemporaryDirectory() as temp:
+            data_dir = Path(temp)
+            path, _context_id, item_id = self._create_schema12_database_with_legacy_focus(data_dir)
+            original = SQLiteStore._migrate_12_to_13
+
+            def fail_after_schema_change(store):
+                original(store)
+                raise RuntimeError("injected B2 migration failure")
+
+            with patch.object(SQLiteStore, "_migrate_12_to_13", fail_after_schema_change):
+                with self.assertRaisesRegex(RuntimeError, "injected B2 migration failure"):
+                    SQLiteStore(path)
+            check = sqlite3.connect(path)
+            try:
+                self.assertEqual(
+                    check.execute("SELECT value FROM metadata WHERE key='schema_version'").fetchone()[0],
+                    "12",
+                )
+                self.assertNotIn(
+                    "focus_source", {row[1] for row in check.execute("PRAGMA table_info(working_items)")}
+                )
+                self.assertIsNone(check.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='working_memory_state'"
+                ).fetchone())
+                self.assertEqual(
+                    check.execute("SELECT focused FROM working_items WHERE item_id=?", (item_id,)).fetchone()[0],
+                    1,
+                )
+                self.assertEqual(check.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+                self.assertEqual(check.execute("PRAGMA foreign_key_check").fetchall(), [])
+            finally:
+                check.close()
+
+    def test_schema12_to13_is_blocked_when_step_backup_fails(self):
+        with TemporaryDirectory() as temp:
+            data_dir = Path(temp)
+            path, _context_id, _item_id = self._create_schema12_database_with_legacy_focus(data_dir)
+            with patch.object(
+                SQLiteStore, "_create_migration_backup",
+                side_effect=RuntimeError("schema 12 backup verification failed"),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "schema 12 backup verification failed"):
+                    SQLiteStore(path)
+            check = sqlite3.connect(path)
+            try:
+                self.assertEqual(
+                    check.execute("SELECT value FROM metadata WHERE key='schema_version'").fetchone()[0],
+                    "12",
+                )
+                self.assertIsNone(check.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='working_memory_state'"
+                ).fetchone())
+            finally:
+                check.close()
+
     def test_database_from_newer_schema_is_rejected_without_modification(self):
         with TemporaryDirectory() as temp:
             path = Path(temp) / "neurocore.sqlite3"
