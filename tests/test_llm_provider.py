@@ -267,7 +267,7 @@ class OllamaProviderTests(unittest.TestCase):
         self.assertFalse(provider.config.enabled)
         self.assertFalse(OllamaTestHandler.started.is_set())
 
-    def test_catalog_http_failure_is_reported_as_provider_response_error(self):
+    def test_catalog_http_5xx_is_reported_as_provider_unavailable(self):
         provider = OllamaProvider(OllamaConfig(endpoint=self.endpoint))
         OllamaTestHandler.catalog_mode = "error"
         with self.assertRaisesRegex(ProviderUnavailableError, "HTTP 503"):
