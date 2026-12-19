@@ -522,6 +522,30 @@ class SQLiteStore:
                END"""
         )
         self._connection.execute(
+            """CREATE TRIGGER trg_tasks_goal_provenance_insert
+               BEFORE INSERT ON tasks
+               WHEN (NEW.goal_id IS NULL AND
+                     (NEW.goal_link_source IS NOT NULL OR NEW.goal_linked_at IS NOT NULL))
+                    OR (NEW.goal_id IS NOT NULL AND
+                        (NEW.goal_link_source IS NULL OR length(trim(NEW.goal_link_source))=0
+                         OR NEW.goal_linked_at IS NULL))
+               BEGIN
+                   SELECT RAISE(ABORT, 'task goal link provenance is required and must be cleared together');
+               END"""
+        )
+        self._connection.execute(
+            """CREATE TRIGGER trg_tasks_goal_provenance_update
+               BEFORE UPDATE OF goal_id,goal_link_source,goal_linked_at ON tasks
+               WHEN (NEW.goal_id IS NULL AND
+                     (NEW.goal_link_source IS NOT NULL OR NEW.goal_linked_at IS NOT NULL))
+                    OR (NEW.goal_id IS NOT NULL AND
+                        (NEW.goal_link_source IS NULL OR length(trim(NEW.goal_link_source))=0
+                         OR NEW.goal_linked_at IS NULL))
+               BEGIN
+                   SELECT RAISE(ABORT, 'task goal link provenance is required and must be cleared together');
+               END"""
+        )
+        self._connection.execute(
             """CREATE TABLE goal_status_audit (
                 audit_id TEXT PRIMARY KEY,
                 operation_id TEXT NOT NULL UNIQUE,
