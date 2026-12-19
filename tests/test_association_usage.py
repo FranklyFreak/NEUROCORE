@@ -96,6 +96,9 @@ class AssociationUsageTests(unittest.TestCase):
         self.runtime.memory.links(self.first.memory_id)
         self.runtime.memory.association_audit(self.link.link_id)
         self.runtime.memory.association_usage(self.link.link_id)
+        self.runtime.memory_graph.snapshot()
+        context = self.runtime.working_memory.create_context("Reference-only context", "test:read")
+        self.runtime.working_memory.add_memory_reference(context.context_id, self.first.memory_id)
         self.assertEqual(self.runtime.memory.links(self.first.memory_id)[0].confirmed_use_count, 0)
         self.assertEqual(self.runtime.memory.association_usage(self.link.link_id), [])
 
