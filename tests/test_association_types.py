@@ -89,16 +89,18 @@ class TypedAssociationTests(unittest.TestCase):
 
     def test_reclassification_is_atomic_audited_and_idempotent(self):
         self.runtime.close()
-        path = Path(self.temp_dir.name) / "neurocore.sqlite3"
+        legacy_dir = Path(self.temp_dir.name) / "legacy-db"
         from unittest.mock import patch
         from neurocore.storage.sqlite_store import SQLiteStore
         with patch.object(SQLiteStore, "SCHEMA_VERSION", 10):
-            old_runtime = NeuroCore(Path(self.temp_dir.name))
+            old_runtime = NeuroCore(legacy_dir)
+            first = old_runtime.memory.create("episodic", "Legacy A", "legacy:test")
+            second = old_runtime.memory.create("semantic", "Legacy B", "legacy:test")
             old_runtime.store._connection.execute(
                 """INSERT INTO memory_links(
                     link_id,source_id,target_id,relation_type,rationale,created_at,source,strength
                 ) VALUES(?,?,?,?,?,?,?,?)""",
-                (str(uuid4()), self.first.memory_id, self.second.memory_id,
+                (str(uuid4()), first.memory_id, second.memory_id,
                  "Raw Legacy / Keep Exactly", "Initial rationale",
                  "2026-12-19T00:00:00+00:00", "legacy:source", 0.37),
             )
@@ -106,7 +108,7 @@ class TypedAssociationTests(unittest.TestCase):
                 "SELECT link_id FROM memory_links"
             ).fetchone()[0]
             old_runtime.close()
-        self.runtime = NeuroCore(Path(self.temp_dir.name))
+        self.runtime = NeuroCore(legacy_dir)
         legacy = next(item for item in self.runtime.memory.links() if item.link_id == link_id)
         self.assertEqual(legacy.relation_kind, "legacy_custom")
         self.assertEqual(legacy.relation_type, "Raw Legacy / Keep Exactly")
@@ -133,22 +135,25 @@ class TypedAssociationTests(unittest.TestCase):
 
     def test_reclassification_requires_direction_confirmation_and_expected_kind(self):
         self.runtime.close()
+        legacy_dir = Path(self.temp_dir.name) / "legacy-db-stale"
         from unittest.mock import patch
         from neurocore.storage.sqlite_store import SQLiteStore
         with patch.object(SQLiteStore, "SCHEMA_VERSION", 10):
-            old_runtime = NeuroCore(Path(self.temp_dir.name))
+            old_runtime = NeuroCore(legacy_dir)
+            first = old_runtime.memory.create("episodic", "Legacy A", "legacy:test")
+            second = old_runtime.memory.create("semantic", "Legacy B", "legacy:test")
             old_runtime.store._connection.execute(
                 """INSERT INTO memory_links(
                     link_id,source_id,target_id,relation_type,rationale,created_at,source,strength
                 ) VALUES(?,?,?,?,?,?,?,?)""",
-                (str(uuid4()), self.first.memory_id, self.second.memory_id,
+                (str(uuid4()), first.memory_id, second.memory_id,
                  "legacy", "Initial", "2026-12-19T00:00:00+00:00", "legacy", 1.0),
             )
             link_id = old_runtime.store._connection.execute(
                 "SELECT link_id FROM memory_links"
             ).fetchone()[0]
             old_runtime.close()
-        self.runtime = NeuroCore(Path(self.temp_dir.name))
+        self.runtime = NeuroCore(legacy_dir)
         with self.assertRaises(ValueError):
             self.runtime.memory.reclassify_association(
                 link_id, "causes", "legacy_custom", "No direction confirmation",
