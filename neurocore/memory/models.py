@@ -30,3 +30,4 @@ class MemoryLink:
     created_at: str
     source: str
     strength: float
+    relation_kind: str
