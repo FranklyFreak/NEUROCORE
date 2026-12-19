@@ -23,6 +23,9 @@ class Task:
     started_at: str | None
     finished_at: str | None
     metadata: dict[str, Any]
+    goal_id: str | None = None
+    goal_link_source: str | None = None
+    goal_linked_at: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -147,6 +150,33 @@ class TaskService:
                 "context_id": context_id,
             })
         return context
+
+    def assign_goal(self, task_id: str, goal_id: str, source: str) -> Task:
+        source = source.strip()
+        if not source:
+            raise ValueError("Источник назначения цели обязателен")
+        task = self.get_task(task_id)
+        updated = Task(**self.store.assign_task_goal(task_id, goal_id, source))
+        self._emit("task.goal_assigned", updated, "Задаче назначена цель", {
+            "previous_goal_id": task.goal_id,
+            "goal_id": goal_id,
+            "source": source,
+        })
+        return updated
+
+    def unassign_goal(self, task_id: str, source: str) -> Task:
+        source = source.strip()
+        if not source:
+            raise ValueError("Источник снятия цели обязателен")
+        task = self.get_task(task_id)
+        if task.goal_id is None:
+            raise ValueError("У задачи нет назначенной цели")
+        updated = Task(**self.store.unassign_task_goal(task_id))
+        self._emit("task.goal_unassigned", updated, "Цель снята с задачи", {
+            "previous_goal_id": task.goal_id,
+            "source": source,
+        })
+        return updated
 
     def interruptions(self, task_id: str) -> list[TaskInterruption]:
         return [TaskInterruption(**row) for row in self.store.task_interruptions(task_id)]
