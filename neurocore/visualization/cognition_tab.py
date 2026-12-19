@@ -39,6 +39,7 @@ class CognitiveCycleTab(QWidget):
         super().__init__()
         self.runtime = runtime
         self.pool = QThreadPool(self)
+        self._workers: dict[int, tuple[_Worker, Callable[[object], None]]] = {}
         self._busy = False
         self._last_output_cycle: str | None = None
         self._last_stream_text = ""
@@ -119,17 +120,62 @@ class CognitiveCycleTab(QWidget):
         if self._busy:
             return
         self._busy = True
-        self.connection_status.setText("Выполняется запрос…")
+        self.connection_status.setText("Выполняется операция с Ollama…")
+        self.connection_status.setToolTip("")
         worker = _Worker(callback)
-        worker.signals.finished.connect(on_success)
-        worker.signals.failed.connect(self._on_error)
-        self.pool.start(worker)
+        worker_id = id(worker)
+        self._workers[worker_id] = (worker, on_success)
+        worker.signals.finished.connect(
+            lambda result, key=worker_id: self._on_worker_finished(key, result)
+        )
+        worker.signals.failed.connect(
+            lambda message, key=worker_id: self._on_worker_failed(key, message)
+        )
+        try:
+            self.pool.start(worker)
+        except Exception as exc:
+            self._workers.pop(worker_id, None)
+            self._busy = False
+            self._show_connection_error(f"{type(exc).__name__}: {exc}")
         self.refresh()
 
-    def _on_error(self, message: str) -> None:
+    def _on_worker_finished(self, worker_id: int, result: object) -> None:
+        entry = self._workers.pop(worker_id, None)
+        if entry is None:
+            return
+        _worker, on_success = entry
+        try:
+            on_success(result)
+            self.connection_status.setStyleSheet("")
+            self.connection_status.setToolTip("")
+        except Exception as exc:
+            self._show_connection_error(f"{type(exc).__name__}: {exc}")
+        finally:
+            self._busy = False
+            self.refresh()
+
+    def _on_worker_failed(self, worker_id: int, message: str) -> None:
+        self._workers.pop(worker_id, None)
         self._busy = False
-        self.connection_status.setText(f"Ошибка: {message}")
+        self._show_connection_error(message)
         self.refresh()
+
+    def _show_connection_error(self, message: str) -> None:
+        detail = message.strip() or "Неизвестная ошибка"
+        lowered = detail.lower()
+        if "timed out" in lowered or "timeout" in lowered or "timedout" in lowered:
+            summary = "Ollama не ответила вовремя. Проверь, что сервер запущен и не занят."
+        elif "connection refused" in lowered or "actively refused" in lowered:
+            summary = "Не удалось подключиться к Ollama. Проверь адрес и состояние сервера."
+        elif "model not found" in lowered or "configured model not found" in lowered:
+            summary = "Указанная модель не найдена в локальном каталоге Ollama. Выполни поиск моделей ещё раз."
+        elif "http " in lowered:
+            summary = "Ollama вернула HTTP-ошибку. Подробности доступны во всплывающей подсказке."
+        else:
+            summary = "Подключение к Ollama не выполнено. NEUROCORE остался в безопасном отключённом состоянии."
+        self.connection_status.setText(summary)
+        self.connection_status.setToolTip(detail)
+        self.connection_status.setStyleSheet("color: #ff9b9b;")
 
     def discover_models(self) -> None:
         endpoint = self.endpoint_input.text().strip()
@@ -144,6 +190,8 @@ class CognitiveCycleTab(QWidget):
                 f"Найдено локальных моделей: {len(models)}"
                 if models else "Ollama доступна, но список моделей пуст."
             )
+            self.connection_status.setStyleSheet("")
+            self.connection_status.setToolTip("")
             self.refresh()
 
         self._run_async(
@@ -164,6 +212,8 @@ class CognitiveCycleTab(QWidget):
             self.connection_status.setText(
                 f"Подключено: {health.provider} / {health.model} — {health.details}. Тайм-аут генерации: 300 с."
             )
+            self.connection_status.setStyleSheet("")
+            self.connection_status.setToolTip("")
             self.refresh()
 
         self._run_async(
@@ -288,4 +338,8 @@ class CognitiveCycleTab(QWidget):
     def shutdown(self) -> None:
         self.timer.stop()
         self.runtime.cognitive_cycle.request_stop()
-        self.pool.waitForDone(int((self.runtime.cognitive_cycle.stop_timeout_seconds + 5) * 1000))
+        timeout_ms = int((self.runtime.cognitive_cycle.stop_timeout_seconds + 5) * 1000)
+        if not self.pool.waitForDone(timeout_ms):
+            # Do not destroy a live Qt worker pool; the caller must keep the window alive.
+            raise RuntimeError("Ollama operation is still running; wait for it to finish before closing NEUROCORE")
+        self._workers.clear()
