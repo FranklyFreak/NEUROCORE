@@ -846,28 +846,6 @@ class SQLiteStore:
                END"""
         )
         self._connection.execute(
-            """CREATE TRIGGER trg_working_items_eviction_terminal
-               BEFORE UPDATE OF status,evicted_at,eviction_reason,eviction_source,eviction_operation_id
-               ON working_items
-               WHEN (OLD.status='evicted' AND (
-                        NEW.status<>'evicted'
-                        OR NEW.evicted_at IS NOT OLD.evicted_at
-                        OR NEW.eviction_reason IS NOT OLD.eviction_reason
-                        OR NEW.eviction_source IS NOT OLD.eviction_source
-                        OR NEW.eviction_operation_id IS NOT OLD.eviction_operation_id
-                    ))
-                    OR (NEW.status='evicted' AND OLD.status<>'active')
-                    OR (NEW.status='evicted' AND NOT EXISTS (
-                        SELECT 1 FROM working_item_add_audit
-                        WHERE operation_id=NEW.eviction_operation_id
-                          AND evicted_item_id=OLD.item_id
-                          AND decision='capacity_eviction'
-                    ))
-               BEGIN
-                   SELECT RAISE(ABORT, 'evicted item status and provenance are terminal');
-               END"""
-        )
-        self._connection.execute(
             """CREATE TRIGGER trg_attention_decisions_immutable_update
                BEFORE UPDATE ON attention_decisions
                BEGIN
@@ -900,6 +878,28 @@ class SQLiteStore:
         self._connection.execute(
             "CREATE INDEX idx_working_item_add_audit_context "
             "ON working_item_add_audit(context_id,occurred_at DESC)"
+        )
+        self._connection.execute(
+            """CREATE TRIGGER trg_working_items_eviction_terminal
+               BEFORE UPDATE OF status,evicted_at,eviction_reason,eviction_source,eviction_operation_id
+               ON working_items
+               WHEN (OLD.status='evicted' AND (
+                        NEW.status<>'evicted'
+                        OR NEW.evicted_at IS NOT OLD.evicted_at
+                        OR NEW.eviction_reason IS NOT OLD.eviction_reason
+                        OR NEW.eviction_source IS NOT OLD.eviction_source
+                        OR NEW.eviction_operation_id IS NOT OLD.eviction_operation_id
+                    ))
+                    OR (NEW.status='evicted' AND OLD.status<>'active')
+                    OR (NEW.status='evicted' AND NOT EXISTS (
+                        SELECT 1 FROM working_item_add_audit
+                        WHERE operation_id=NEW.eviction_operation_id
+                          AND evicted_item_id=OLD.item_id
+                          AND decision='capacity_eviction'
+                    ))
+               BEGIN
+                   SELECT RAISE(ABORT, 'evicted item status and provenance are terminal');
+               END"""
         )
         self._connection.execute(
             """CREATE TRIGGER trg_working_item_add_audit_immutable_update
