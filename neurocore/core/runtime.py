@@ -179,6 +179,17 @@ class NeuroCore:
         self.cognitive_cycle = CognitiveCycleService(
             self, self.llm, self.event_bus,
         )
+        self.conversation_llm = LLMService(
+            self.chronicle_provider, self.cognitive_context,
+            system_prompt=(
+                "Ты — Хроника, диалоговый собеседник когнитивной системы NEUROCORE. "
+                "Используй только предоставленный фактический контекст. Разделяй факты, выводы и неизвестное. "
+                "Не выдумывай записи памяти, цели, задачи, ассоциации или события. "
+                "В этой версии у тебя нет инструментов записи и нет права утверждать, что ты изменила состояние системы. "
+                "Если пользователь просит изменить состояние, объясни, что пока можешь только обсуждать и планировать это."
+            ),
+        )
+        self.conversation = ConversationService(self.conversation_llm, self)
         self.chronicle_connected = False
         self._closed = False
         self._register_initial_components()
@@ -247,6 +258,7 @@ class NeuroCore:
             raise ProviderUnavailableError(health.details)
         self.chronicle_provider = provider
         self.llm.provider = provider
+        self.conversation_llm.provider = provider
         self.ollama_endpoint = config.endpoint
         self.allow_ollama_lan = config.allow_lan
         self.cognitive_cycle.stop_timeout_seconds = config.timeout_seconds + 10.0
@@ -269,6 +281,7 @@ class NeuroCore:
             allow_lan=current.allow_lan,
         ))
         self.llm.provider = self.chronicle_provider
+        self.conversation_llm.provider = self.chronicle_provider
         self.cognitive_cycle.stop_timeout_seconds = 310.0
         was_connected = self.chronicle_connected
         self.chronicle_connected = False
@@ -282,6 +295,7 @@ class NeuroCore:
     def close(self) -> None:
         if self._closed:
             return
+        self.conversation.close()
         self.cognitive_cycle.close()
         self.emit("runtime.stopped", "core.runtime", "NEUROCORE runtime stopped")
         self.store.close()
