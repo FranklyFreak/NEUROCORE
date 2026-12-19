@@ -16,6 +16,7 @@ from neurocore.llm.ollama import ProviderUnavailableError
 class ChronicleCatalogHandler(BaseHTTPRequestHandler):
     get_count = 0
     model_names = ["chronicle:latest", "qwen-local:7b"]
+    catalog_status = 200
 
     def log_message(self, *_args):
         return
@@ -29,7 +30,7 @@ class ChronicleCatalogHandler(BaseHTTPRequestHandler):
         body = json.dumps({
             "models": [{"name": name} for name in type(self).model_names]
         }).encode("utf-8")
-        self.send_response(200)
+        self.send_response(type(self).catalog_status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -53,6 +54,7 @@ class RuntimeChronicleTests(unittest.TestCase):
     def setUp(self):
         ChronicleCatalogHandler.get_count = 0
         ChronicleCatalogHandler.model_names = ["chronicle:latest", "qwen-local:7b"]
+        ChronicleCatalogHandler.catalog_status = 200
         self.temp_dir = TemporaryDirectory()
         self.runtime = NeuroCore(Path(self.temp_dir.name))
 
@@ -89,6 +91,14 @@ class RuntimeChronicleTests(unittest.TestCase):
             )
         self.assertFalse(self.runtime.chronicle_connected)
         self.assertFalse(self.runtime.chronicle_provider.config.enabled)
+
+    def test_catalog_server_error_does_not_partially_connect_runtime(self):
+        ChronicleCatalogHandler.catalog_status = 503
+        with self.assertRaises(ProviderUnavailableError):
+            self.runtime.connect_chronicle("chronicle:latest", endpoint=self.endpoint)
+        self.assertFalse(self.runtime.chronicle_connected)
+        self.assertFalse(self.runtime.chronicle_provider.config.enabled)
+        self.assertIs(self.runtime.llm.provider, self.runtime.chronicle_provider)
 
     def test_runtime_restarts_with_chronicle_disabled(self):
         self.runtime.connect_chronicle("chronicle:latest", endpoint=self.endpoint)
