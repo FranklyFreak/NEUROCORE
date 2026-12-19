@@ -21,6 +21,7 @@ class OllamaTestHandler(BaseHTTPRequestHandler):
     headers_sent = threading.Event()
     release_stream = threading.Event()
     last_request = None
+    catalog_mode = "ok"
 
     def log_message(self, *_args):
         return
@@ -35,7 +36,23 @@ class OllamaTestHandler(BaseHTTPRequestHandler):
         if self.path != "/api/tags":
             self._send(404, b"{}")
             return
-        self._send(200, json.dumps({"models": [{"name": "chronicle:latest"}]}).encode())
+        if self.__class__.catalog_mode == "error":
+            self._send(503, b'{"error":"temporarily unavailable"}')
+            return
+        if self.__class__.catalog_mode == "malformed":
+            self._send(200, b"not-json")
+            return
+        body = json.dumps({"models": [{"name": "chronicle:latest"}]}).encode()
+        if self.__class__.catalog_mode == "truncated":
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body) + 32))
+            self.end_headers()
+            self.wfile.write(body)
+            self.wfile.flush()
+            self.close_connection = True
+            return
+        self._send(200, body)
 
     def do_POST(self):
         self.__class__.started.set()
@@ -106,6 +123,7 @@ class OllamaProviderTests(unittest.TestCase):
         OllamaTestHandler.headers_sent.clear()
         OllamaTestHandler.release_stream.clear()
         OllamaTestHandler.last_request = None
+        OllamaTestHandler.catalog_mode = "ok"
 
     def _provider(self, **kwargs):
         config = OllamaConfig(
@@ -248,6 +266,24 @@ class OllamaProviderTests(unittest.TestCase):
         self.assertEqual(provider.list_models(), ("chronicle:latest",))
         self.assertFalse(provider.config.enabled)
         self.assertFalse(OllamaTestHandler.started.is_set())
+
+    def test_catalog_http_failure_is_reported_as_provider_response_error(self):
+        provider = OllamaProvider(OllamaConfig(endpoint=self.endpoint))
+        OllamaTestHandler.catalog_mode = "error"
+        with self.assertRaisesRegex(ProviderResponseError, "HTTP 503"):
+            provider.list_models()
+
+    def test_truncated_catalog_response_is_reported_as_provider_unavailable(self):
+        provider = OllamaProvider(OllamaConfig(endpoint=self.endpoint))
+        OllamaTestHandler.catalog_mode = "truncated"
+        with self.assertRaises(ProviderUnavailableError):
+            provider.list_models()
+
+    def test_catalog_timeout_has_an_independent_bounded_setting(self):
+        config = OllamaConfig(endpoint=self.endpoint, catalog_timeout_seconds=25.0)
+        self.assertEqual(config.catalog_timeout_seconds, 25.0)
+        with self.assertRaisesRegex(ValueError, "catalog_timeout_seconds"):
+            OllamaConfig(endpoint=self.endpoint, catalog_timeout_seconds=61.0)
 
     def test_health_reports_missing_model_without_connecting(self):
         provider = OllamaProvider(OllamaConfig(
