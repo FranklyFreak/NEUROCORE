@@ -52,6 +52,7 @@ class AgentController:
         self.max_proposal_chars = max_proposal_chars
         self._lock = RLock()
         self._pending: dict[str, ActionProposal] = {}
+        self._auto_allowed: set[str] = set()
         self._consumed: set[str] = set()
         self._active = False
         self._active_request_id: str | None = None
@@ -64,6 +65,21 @@ class AgentController:
     def is_busy(self) -> bool:
         with self._lock:
             return self._active
+
+    def set_auto_allowed(self, action_type: str, enabled: bool) -> None:
+        if action_type not in self.ACTIONS:
+            raise AgentPolicyError(f"Unknown action permission: {action_type!r}")
+        if not isinstance(enabled, bool):
+            raise ValueError("enabled must be boolean")
+        with self._lock:
+            if enabled:
+                self._auto_allowed.add(action_type)
+            else:
+                self._auto_allowed.discard(action_type)
+
+    def auto_allowed(self, action_type: str) -> bool:
+        with self._lock:
+            return action_type in self._auto_allowed
 
     def close(self, timeout: float = 310.0) -> bool:
         with self._lock:
@@ -254,12 +270,13 @@ class AgentController:
                 raise AgentPolicyError("Memory tags must be a list of at most 20 short strings")
 
     def execute(self, proposal_id: str, *, approved: bool) -> object:
-        if not approved:
-            raise AgentPolicyError("Explicit user approval is required")
         with self._lock:
-            proposal = self._pending.pop(proposal_id, None)
+            proposal = self._pending.get(proposal_id)
             if proposal is None or proposal_id in self._consumed:
                 raise AgentPolicyError("Proposal is missing, expired or already consumed")
+            if not approved and proposal.action_type not in self._auto_allowed:
+                raise AgentPolicyError("This action requires explicit user approval")
+            self._pending.pop(proposal_id, None)
             self._consumed.add(proposal_id)
         if not self.runtime.chronicle_connected:
             raise AgentPolicyError("Chronicle was disconnected before action execution")
