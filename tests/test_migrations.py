@@ -271,7 +271,7 @@ class MigrationTests(unittest.TestCase):
                     store._connection.execute(
                         "SELECT value FROM metadata WHERE key='schema_version'"
                     ).fetchone()[0],
-                    "14",
+                    "15",
                 )
                 self.assertEqual(store.get_memory(memory_id).content, "Сохраняемая запись")
                 self.assertEqual(store.get_working_context(context_id)["name"], "Старый контекст")
