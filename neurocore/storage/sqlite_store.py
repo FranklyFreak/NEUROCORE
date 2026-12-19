@@ -12,7 +12,7 @@ from neurocore.core.events import SystemEvent
 
 
 class SQLiteStore:
-    SCHEMA_VERSION = 11
+    SCHEMA_VERSION = 12
 
     def __init__(self, database_path: Path) -> None:
         self.database_path = Path(database_path)
@@ -306,6 +306,7 @@ class SQLiteStore:
             9: self._migrate_8_to_9,
             10: self._migrate_9_to_10,
             11: self._migrate_10_to_11,
+            12: self._migrate_11_to_12,
         }
         row = self._connection.execute(
             "SELECT value FROM metadata WHERE key='schema_version'"
@@ -456,6 +457,109 @@ class SQLiteStore:
         self._connection.execute(
             """CREATE INDEX idx_memory_link_reclassification_audit_link
                ON memory_link_reclassification_audit(link_id, occurred_at, audit_id)"""
+        )
+
+    def _migrate_11_to_12(self) -> None:
+        """Add explicit goals and optional task-to-goal links without rewriting tasks."""
+        from datetime import datetime, timezone
+
+        self._connection.execute(
+            """CREATE TABLE goals (
+                goal_id TEXT PRIMARY KEY,
+                title TEXT NOT NULL CHECK(length(trim(title)) > 0),
+                description TEXT NOT NULL DEFAULT '',
+                desired_outcome TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL CHECK(status IN (
+                    'pending','active','paused','completed','cancelled'
+                )),
+                parent_goal_id TEXT REFERENCES goals(goal_id) ON DELETE RESTRICT,
+                source TEXT NOT NULL CHECK(length(trim(source)) > 0),
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                started_at TEXT,
+                finished_at TEXT,
+                metadata_json TEXT NOT NULL,
+                CHECK(parent_goal_id IS NULL OR parent_goal_id <> goal_id)
+            )"""
+        )
+        self._connection.execute(
+            "CREATE INDEX idx_goals_parent_goal_id ON goals(parent_goal_id)"
+        )
+        self._connection.execute(
+            "CREATE INDEX idx_goals_status ON goals(status)"
+        )
+        self._connection.execute(
+            "CREATE INDEX idx_goals_created_at ON goals(created_at DESC)"
+        )
+        self._connection.execute(
+            "ALTER TABLE tasks ADD COLUMN goal_id TEXT REFERENCES goals(goal_id) ON DELETE RESTRICT"
+        )
+        self._connection.execute("ALTER TABLE tasks ADD COLUMN goal_link_source TEXT")
+        self._connection.execute("ALTER TABLE tasks ADD COLUMN goal_linked_at TEXT")
+        self._connection.execute("CREATE INDEX idx_tasks_goal_id ON tasks(goal_id)")
+        self._connection.execute(
+            """CREATE TABLE goal_status_audit (
+                audit_id TEXT PRIMARY KEY,
+                operation_id TEXT NOT NULL UNIQUE,
+                goal_id TEXT NOT NULL REFERENCES goals(goal_id) ON DELETE RESTRICT,
+                previous_status TEXT NOT NULL,
+                new_status TEXT NOT NULL,
+                actor TEXT NOT NULL,
+                rationale TEXT NOT NULL,
+                occurred_at TEXT NOT NULL
+            )"""
+        )
+        self._connection.execute(
+            "CREATE INDEX idx_goal_status_audit_goal ON goal_status_audit(goal_id, occurred_at, audit_id)"
+        )
+        self._connection.execute(
+            """CREATE TRIGGER trg_goals_parent_immutable
+               BEFORE UPDATE OF parent_goal_id ON goals
+               WHEN NEW.parent_goal_id IS NOT OLD.parent_goal_id
+               BEGIN
+                   SELECT RAISE(ABORT, 'goal parent is immutable');
+               END"""
+        )
+        self._connection.execute(
+            """CREATE TRIGGER trg_goals_no_terminal_parent_insert
+               BEFORE INSERT ON goals
+               WHEN NEW.parent_goal_id IS NOT NULL
+                    AND EXISTS (
+                        SELECT 1 FROM goals
+                        WHERE goal_id=NEW.parent_goal_id
+                          AND status IN ('completed','cancelled')
+                    )
+               BEGIN
+                   SELECT RAISE(ABORT, 'cannot add child to terminal goal');
+               END"""
+        )
+        self._connection.execute(
+            """CREATE TRIGGER trg_goals_no_terminal_with_active_children
+               BEFORE UPDATE OF status ON goals
+               WHEN NEW.status IN ('completed','cancelled')
+                    AND OLD.status NOT IN ('completed','cancelled')
+                    AND EXISTS (
+                        SELECT 1 FROM goals
+                        WHERE parent_goal_id=OLD.goal_id
+                          AND status NOT IN ('completed','cancelled')
+                    )
+               BEGIN
+                   SELECT RAISE(ABORT, 'goal has non-terminal child goals');
+               END"""
+        )
+        self._connection.execute(
+            """CREATE TRIGGER trg_goals_terminal_is_final
+               BEFORE UPDATE OF status ON goals
+               WHEN OLD.status IN ('completed','cancelled')
+                    AND NEW.status <> OLD.status
+               BEGIN
+                   SELECT RAISE(ABORT, 'terminal goal status cannot be reopened');
+               END"""
+        )
+        self._connection.execute(
+            "INSERT INTO schema_migrations(version, applied_at, description) VALUES(12, ?, ?)",
+            (datetime.now(timezone.utc).isoformat(),
+             "Add explicit goal hierarchy, lifecycle audit and optional task-goal links"),
         )
 
     def save_component(self, component: ComponentDescriptor) -> None:
