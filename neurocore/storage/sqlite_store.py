@@ -1296,8 +1296,8 @@ class SQLiteStore:
                     return MemoryLink(
                         row["link_id"], row["source_id"], row["target_id"], row["relation_type"],
                         row["rationale"], row["created_at"], row["source"], row["strength"],
-                        prior["new_relation_kind"], row["confirmed_use_count"],
-                        row["last_confirmed_use_at"],
+                        prior["new_relation_kind"], row["confirmed_use_count"] if "confirmed_use_count" in row.keys() else 0,
+                        row["last_confirmed_use_at"] if "last_confirmed_use_at" in row.keys() else None,
                     ), False
 
                 row = self._connection.execute(
@@ -1343,8 +1343,8 @@ class SQLiteStore:
         return MemoryLink(
             updated["link_id"], updated["source_id"], updated["target_id"], updated["relation_type"],
             updated["rationale"], updated["created_at"], updated["source"], updated["strength"],
-            updated["relation_kind"], updated["confirmed_use_count"],
-            updated["last_confirmed_use_at"],
+            updated["relation_kind"], updated["confirmed_use_count"] if "confirmed_use_count" in updated.keys() else 0,
+            updated["last_confirmed_use_at"] if "last_confirmed_use_at" in updated.keys() else None,
         ), True
 
     def confirm_memory_link_usage(
@@ -1451,8 +1451,9 @@ class SQLiteStore:
         return [MemoryLink(
             row["link_id"], row["source_id"], row["target_id"], row["relation_type"],
             row["rationale"], row["created_at"], row["source"], row["strength"],
-            row["relation_kind"], row["confirmed_use_count"],
-            row["last_confirmed_use_at"],
+            row["relation_kind"],
+            row["confirmed_use_count"] if "confirmed_use_count" in row.keys() else 0,
+            row["last_confirmed_use_at"] if "last_confirmed_use_at" in row.keys() else None,
         ) for row in rows]
 
     @staticmethod
