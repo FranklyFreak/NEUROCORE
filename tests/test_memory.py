@@ -45,6 +45,8 @@ class MemoryTests(unittest.TestCase):
         snapshot = self.runtime.memory_graph.snapshot()
         self.assertEqual({node.memory_id for node in snapshot.nodes}, {first.memory_id, second.memory_id})
         self.assertEqual(len(snapshot.edges), 1)
+        self.assertEqual(snapshot.edges[0].relation_type, "supports")
+        self.assertEqual(snapshot.edges[0].relation_kind, "supports")
 
     def test_records_survive_runtime_restart(self) -> None:
         item = self.runtime.memory.create("episodic", "Сохраняемое событие", "test")
