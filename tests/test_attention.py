@@ -3,6 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import sqlite3
 import unittest
+from uuid import uuid4
 
 from neurocore.core.runtime import NeuroCore
 
@@ -160,7 +161,7 @@ class AttentionServiceTests(unittest.TestCase):
     def test_task_and_goal_changes_refresh_context_relevance(self):
         task = self.runtime.tasks.create_task("Активная работа", "test:user")
         goal = self.runtime.goals.create_goal("Активная цель", "test:user")
-        self.runtime.goals.activate(goal.goal_id, "test:user", "Начинаем")
+        self.runtime.goals.activate(goal.goal_id, "test:user", "Начинаем", str(uuid4()))
         self.runtime.tasks.assign_goal(task.task_id, goal.goal_id, "test:user")
         self.runtime.tasks.activate(task.task_id)
         self.runtime.tasks.attach_context(task.task_id, self.context.context_id)
@@ -170,7 +171,10 @@ class AttentionServiceTests(unittest.TestCase):
         self.runtime.working_memory.select_current_context(self.context.context_id, "user")
         self.assertTrue(self.runtime.attention.evaluate().active_work_relevance)
         before = len(self.runtime.attention.decisions(self.context.context_id))
-        self.runtime.goals.complete(goal.goal_id, "test:user", "Цель достигнута")
+        self.runtime.tasks.interrupt(task.task_id, "Работа приостановлена", "test:user")
+        self.runtime.goals.complete(
+            goal.goal_id, "test:user", "Цель достигнута", str(uuid4())
+        )
         after = self.runtime.attention.decisions(self.context.context_id)
         self.assertGreater(len(after), before)
         self.assertFalse(self.runtime.attention.evaluate().active_work_relevance)
