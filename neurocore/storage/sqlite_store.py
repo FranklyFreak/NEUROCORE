@@ -2148,27 +2148,205 @@ class SQLiteStore:
             row = self._connection.execute("SELECT * FROM working_contexts WHERE context_id=?", (context_id,)).fetchone()
         return dict(row)
 
-    def create_working_item(self, item_id: str, context_id: str, item_type: str, content: str,
-                            source: str, memory_id: str | None, priority: float,
-                            metadata: dict[str, Any]) -> dict[str, Any]:
-        from datetime import datetime, timezone
-        now = datetime.now(timezone.utc).isoformat()
-        with self._lock, self._connection:
-            context = self._connection.execute("SELECT * FROM working_contexts WHERE context_id=?", (context_id,)).fetchone()
-            if context is None: raise KeyError(context_id)
-            if context["status"] != "active": raise ValueError("Контекст не активен")
-            count = self._connection.execute("SELECT COUNT(*) FROM working_items WHERE context_id=? AND status='active'", (context_id,)).fetchone()[0]
-            if count >= context["capacity"]: raise ValueError(f"Рабочая память заполнена: {count}/{context['capacity']}. Удали или освободи элемент перед добавлением.")
-            position = self._connection.execute("SELECT COALESCE(MAX(position),0)+1 FROM working_items WHERE context_id=?", (context_id,)).fetchone()[0]
-            self._connection.execute(
-                """INSERT INTO working_items(item_id,context_id,item_type,content,source,memory_id,priority,focused,status,position,created_at,updated_at,metadata_json)
-                   VALUES(?,?,?,?,?,?,?,0,'active',?,?,?,?)""",
-                (item_id, context_id, item_type, content, source, memory_id, float(priority), position, now, now,
-                 json.dumps(metadata, ensure_ascii=False, sort_keys=True)),
-            )
-            self._connection.execute("UPDATE working_contexts SET updated_at=? WHERE context_id=?", (now, context_id))
-            row = self._connection.execute("SELECT * FROM working_items WHERE item_id=?", (item_id,)).fetchone()
-        return self._working_item_from_row(row)
+    def create_working_item(
+        self, item_id: str, context_id: str, item_type: str, content: str,
+        source: str, memory_id: str | None, priority: float, metadata: dict[str, Any],
+        operation_id: str, event_id: str, occurred_at: str,
+    ) -> tuple[dict[str, Any], bool, dict[str, Any]]:
+        from neurocore.salience import salience_sort_key
+
+        payload = {
+            "context_id": context_id, "item_type": item_type, "content": content,
+            "source": source, "memory_id": memory_id, "priority": float(priority),
+            "metadata": metadata,
+        }
+        payload_json = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        with self._lock:
+            self._connection.execute("BEGIN IMMEDIATE")
+            try:
+                previous = self._connection.execute(
+                    "SELECT * FROM working_item_add_audit WHERE operation_id=?",
+                    (operation_id,),
+                ).fetchone()
+                if previous is not None:
+                    if previous["payload_json"] != payload_json:
+                        raise ValueError("working item add idempotency conflict")
+                    existing = self._connection.execute(
+                        "SELECT * FROM working_items WHERE item_id=?", (previous["item_id"],)
+                    ).fetchone()
+                    if existing is None:
+                        raise RuntimeError("working item add audit references a missing item")
+                    self._connection.commit()
+                    audit = dict(previous)
+                    audit["decision"] = audit["decision"]
+                    audit["decision_data"] = json.loads(audit.pop("decision_json"))
+                    return self._working_item_from_row(existing), False, audit
+
+                context = self._connection.execute(
+                    "SELECT * FROM working_contexts WHERE context_id=?", (context_id,)
+                ).fetchone()
+                if context is None:
+                    raise KeyError(context_id)
+                if context["status"] != "active":
+                    raise ValueError("Контекст не активен")
+
+                active_count = self._connection.execute(
+                    "SELECT COUNT(*) FROM working_items WHERE context_id=? AND status='active'",
+                    (context_id,),
+                ).fetchone()[0]
+                relevance = False
+                if context["task_id"] is not None:
+                    task = self._connection.execute(
+                        "SELECT status,goal_id FROM tasks WHERE task_id=?", (context["task_id"],)
+                    ).fetchone()
+                    if task is not None:
+                        relevance = task["status"] == "active"
+                        if not relevance and task["goal_id"] is not None:
+                            goal = self._connection.execute(
+                                "SELECT status FROM goals WHERE goal_id=?", (task["goal_id"],)
+                            ).fetchone()
+                            relevance = goal is not None and goal["status"] == "active"
+
+                incoming_factors = {
+                    "item_id": item_id, "manual_override": False,
+                    "legacy_focus": False, "active_work_relevance": relevance,
+                    "priority": float(priority), "updated_at": occurred_at,
+                    "created_at": occurred_at, "focus_source": None,
+                }
+                incoming_key = salience_sort_key(
+                    manual_override=False, active_work_relevance=relevance,
+                    priority=float(priority), updated_at=occurred_at,
+                    created_at=occurred_at, item_id=item_id,
+                )
+                evicted_item_id = None
+                decision = "capacity_available"
+                victim_factors = None
+                if active_count >= context["capacity"]:
+                    candidates = self._connection.execute(
+                        """SELECT * FROM working_items
+                           WHERE context_id=? AND status='active'""", (context_id,)
+                    ).fetchall()
+                    eligible = [
+                        row for row in candidates
+                        if row["focus_source"] not in {"manual", "legacy"}
+                    ]
+                    if not eligible:
+                        raise ValueError("Рабочая память заполнена: нет допустимого элемента для вытеснения")
+                    victim = max(
+                        eligible,
+                        key=lambda row: salience_sort_key(
+                            manual_override=False,
+                            active_work_relevance=relevance,
+                            priority=row["priority"],
+                            updated_at=row["updated_at"],
+                            created_at=row["created_at"],
+                            item_id=row["item_id"],
+                        ),
+                    )
+                    victim_key = salience_sort_key(
+                        manual_override=False, active_work_relevance=relevance,
+                        priority=victim["priority"], updated_at=victim["updated_at"],
+                        created_at=victim["created_at"], item_id=victim["item_id"],
+                    )
+                    if incoming_key >= victim_key:
+                        raise ValueError(
+                            "Рабочая память заполнена: входящий элемент не значимее кандидата на вытеснение"
+                        )
+                    evicted_item_id = victim["item_id"]
+                    decision = "capacity_eviction"
+                    victim_factors = {
+                        "item_id": victim["item_id"],
+                        "manual_override": False,
+                        "legacy_focus": False,
+                        "active_work_relevance": relevance,
+                        "priority": float(victim["priority"]),
+                        "updated_at": victim["updated_at"],
+                        "created_at": victim["created_at"],
+                        "focus_source": victim["focus_source"],
+                    }
+
+                position = self._connection.execute(
+                    "SELECT COALESCE(MAX(position),0)+1 FROM working_items WHERE context_id=?",
+                    (context_id,),
+                ).fetchone()[0]
+                self._connection.execute(
+                    """INSERT INTO working_items(
+                        item_id,context_id,item_type,content,source,memory_id,priority,focused,status,
+                        position,created_at,updated_at,metadata_json,focus_source,
+                        evicted_at,eviction_reason,eviction_source,eviction_operation_id
+                    ) VALUES(?,?,?,?,?,?,?,0,'active',?,?,?,?,NULL,NULL,NULL,NULL,NULL)""",
+                    (
+                        item_id, context_id, item_type, content, source, memory_id,
+                        float(priority), position, occurred_at, occurred_at,
+                        json.dumps(metadata, ensure_ascii=False, sort_keys=True),
+                    ),
+                )
+                decision_data = {
+                    "reason": "capacity_eviction" if evicted_item_id else "capacity_available",
+                    "incoming": incoming_factors,
+                    "victim": victim_factors,
+                }
+                self._connection.execute(
+                    """INSERT INTO working_item_add_audit(
+                        operation_id,item_id,context_id,evicted_item_id,source,event_id,
+                        payload_json,decision_json,decision,occurred_at
+                    ) VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                    (
+                        operation_id, item_id, context_id, evicted_item_id, source,
+                        event_id, payload_json,
+                        json.dumps(decision_data, ensure_ascii=False, sort_keys=True),
+                        decision, occurred_at,
+                    ),
+                )
+                if evicted_item_id is not None:
+                    self._connection.execute(
+                        """UPDATE working_items
+                           SET status='evicted',focused=0,focus_source=NULL,
+                               evicted_at=?,eviction_reason='capacity_eviction',
+                               eviction_source=?,eviction_operation_id=?
+                           WHERE item_id=? AND status='active'""",
+                        (occurred_at, source, operation_id, evicted_item_id),
+                    )
+                    if self._connection.execute("SELECT changes()").fetchone()[0] != 1:
+                        raise RuntimeError("Кандидат на вытеснение изменился во время операции")
+                self._connection.execute(
+                    "UPDATE working_contexts SET updated_at=? WHERE context_id=?",
+                    (occurred_at, context_id),
+                )
+                row = self._connection.execute(
+                    "SELECT * FROM working_items WHERE item_id=?", (item_id,)
+                ).fetchone()
+                audit_row = self._connection.execute(
+                    "SELECT * FROM working_item_add_audit WHERE operation_id=?", (operation_id,)
+                ).fetchone()
+                self._connection.commit()
+                audit = dict(audit_row)
+                audit["decision_data"] = json.loads(audit.pop("decision_json"))
+                return self._working_item_from_row(row), True, audit
+            except Exception:
+                self._connection.rollback()
+                raise
+
+    def list_working_item_add_audit(
+        self, context_id: str | None = None, limit: int = 100
+    ) -> list[dict[str, Any]]:
+        if not isinstance(limit, int) or limit < 1 or limit > 1000:
+            raise ValueError("Лимит должен быть целым числом от 1 до 1000")
+        query = "SELECT * FROM working_item_add_audit"
+        params: tuple[Any, ...] = ()
+        if context_id is not None:
+            query += " WHERE context_id=?"
+            params = (context_id,)
+        query += " ORDER BY occurred_at DESC, operation_id DESC LIMIT ?"
+        params += (limit,)
+        with self._lock:
+            rows = self._connection.execute(query, params).fetchall()
+        result = []
+        for row in rows:
+            item = dict(row)
+            item["decision_data"] = json.loads(item.pop("decision_json"))
+            result.append(item)
+        return result
 
     def list_working_items(self, context_id: str, status: str | None = None) -> list[dict[str, Any]]:
         self.get_working_context(context_id)
