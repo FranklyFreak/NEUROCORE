@@ -364,6 +364,9 @@ class CognitiveCycleTab(QWidget):
                 metrics = ""
                 if "ttft_ms" in data:
                     metrics = f" · TTFT {data.get('ttft_ms')} мс · генерация {data.get('generation_duration_ms', 0)} мс · цикл {data.get('duration_ms', 0)} мс"
+                if "think" in data:
+                    thinking_label = "выключен" if data.get("think") is False else "по умолчанию" if data.get("think") is None else str(data.get("think"))
+                    metrics += f" · thinking {thinking_label}"
                 line = (
                     f"{event['occurred_at']} · "
                     f"{ru.event_type(event['event_type'])} · {event['message']}"
