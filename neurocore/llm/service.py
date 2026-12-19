@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from uuid import uuid4
 from threading import Event
+import time
 
 from neurocore.llm.contracts import LLMRequest, LLMResponse, LLMProvider
 
@@ -58,11 +59,23 @@ class LLMService:
             if cancel_event is not None and cancel_event.is_set():
                 raise LLMServiceCancelled("LLM request cancelled before provider dispatch")
             stream = getattr(self.provider, "generate_stream", None)
+            provider_started = time.monotonic()
+            first_delta_seen = False
+
+            def forward_delta(fragment: str) -> None:
+                nonlocal first_delta_seen
+                if on_delta is not None:
+                    elapsed_ms = None
+                    if not first_delta_seen:
+                        first_delta_seen = True
+                        elapsed_ms = max(0, int((time.monotonic() - provider_started) * 1000))
+                    on_delta(fragment, elapsed_ms)
+
             if callable(stream):
-                return stream(request, on_delta=on_delta)
+                return stream(request, on_delta=forward_delta if on_delta is not None else None)
             response = self.provider.generate(request)
             if on_delta is not None and response.text:
-                on_delta(response.text)
+                on_delta(response.text, response.ttft_ms or response.duration_ms)
             return response
         finally:
             if prepared and callable(discard):
