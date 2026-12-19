@@ -133,6 +133,21 @@ class WorkingMemoryTests(unittest.TestCase):
         memory = self.runtime.memory.create("semantic", "Существующая долговременная запись", "test")
         connection = self.runtime.store._connection
         for trigger in (
+            "trg_working_items_focus_source_insert",
+            "trg_working_items_focus_source_update",
+            "trg_working_memory_state_active_context",
+            "trg_working_context_selected_must_remain_active",
+            "trg_attention_decisions_immutable_update",
+            "trg_attention_decisions_immutable_delete",
+        ):
+            connection.execute(f"DROP TRIGGER IF EXISTS {trigger}")
+        connection.execute("DROP INDEX IF EXISTS idx_attention_decisions_context")
+        connection.execute("DROP TABLE IF EXISTS attention_decisions")
+        connection.execute("DROP TABLE IF EXISTS working_memory_state")
+        columns = {row[1] for row in connection.execute("PRAGMA table_info(working_items)")}
+        if "focus_source" in columns:
+            connection.execute("ALTER TABLE working_items DROP COLUMN focus_source")
+        for trigger in (
             "trg_goals_parent_immutable", "trg_goals_no_terminal_parent_insert",
             "trg_goals_no_terminal_with_active_children", "trg_goals_terminal_is_final",
             "trg_tasks_goal_nonterminal_insert", "trg_tasks_goal_nonterminal_update",
@@ -165,7 +180,7 @@ class WorkingMemoryTests(unittest.TestCase):
         self.assertEqual(self.runtime.memory.get(memory.memory_id).content, "Существующая долговременная запись")
         self.assertEqual(self.runtime.store._connection.execute(
             "SELECT value FROM metadata WHERE key='schema_version'"
-        ).fetchone()[0], "12")
+        ).fetchone()[0], "13")
         self.assertEqual(self.runtime.working_memory.list_contexts(), [])
 
 
