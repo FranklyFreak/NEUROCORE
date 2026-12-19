@@ -126,10 +126,10 @@ class NeuroCore:
         self.tasks = TaskService(self.store, self.event_bus)
         self.goals = GoalService(self.store, self.event_bus)
         self.working_memory = WorkingMemoryService(self.store, self.event_bus, self.memory, self.registry)
+        self.event_bus.subscribe(self.store.save_event)
         self.attention = AttentionService(
             self.store, self.event_bus, self.working_memory, self.tasks, self.goals,
         )
-        self.event_bus.subscribe(self.store.save_event)
         self._register_initial_components()
         self.registry.validate_dependencies()
         self.emit("runtime.started", "core.runtime", "NEUROCORE runtime started")
