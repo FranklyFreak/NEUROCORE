@@ -7,7 +7,7 @@ from PySide6.QtCore import QObject, QRunnable, QThreadPool, QTimer, Signal
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel,
     QLineEdit, QListWidget, QListWidgetItem, QPushButton, QPlainTextEdit,
-    QVBoxLayout, QWidget,
+    QVBoxLayout, QWidget, QMessageBox,
 )
 
 from neurocore.core.runtime import NeuroCore
@@ -60,9 +60,12 @@ class CognitiveCycleTab(QWidget):
         self.model_combo = QComboBox()
         self.model_combo.setEditable(False)
         self.allow_lan_checkbox = QCheckBox("Разрешить доверенный частный LAN-адрес")
+        self.no_thinking_checkbox = QCheckBox("Отключить thinking (think=false)")
+        self.no_thinking_checkbox.setChecked(True)
         form.addRow("Ollama endpoint:", self.endpoint_input)
         form.addRow("Модель:", self.model_combo)
         form.addRow("", self.allow_lan_checkbox)
+        form.addRow("Режим модели:", self.no_thinking_checkbox)
         connection_buttons = QHBoxLayout()
         self.discover_button = QPushButton("Найти локальные модели")
         self.connect_button = QPushButton("Подключить")
@@ -107,6 +110,8 @@ class CognitiveCycleTab(QWidget):
         history_layout = QVBoxLayout(history_group)
         self.history_list = QListWidget()
         history_layout.addWidget(self.history_list)
+        self.clear_history_button = QPushButton("Очистить журнал циклов")
+        history_layout.addWidget(self.clear_history_button)
         root.addWidget(history_group, 2)
 
         self.discover_button.clicked.connect(self.discover_models)
@@ -117,6 +122,7 @@ class CognitiveCycleTab(QWidget):
         self.pause_button.clicked.connect(self.pause_cycle)
         self.resume_button.clicked.connect(self.resume_cycle)
         self.stop_button.clicked.connect(self.stop_cycle)
+        self.clear_history_button.clicked.connect(self.clear_history)
 
     def _run_async(self, callback: Callable[[], object], on_success: Callable[[object], None]) -> None:
         if self._busy:
@@ -208,6 +214,7 @@ class CognitiveCycleTab(QWidget):
         model = self.model_combo.currentText().strip()
         endpoint = self.endpoint_input.text().strip()
         allow_lan = self.allow_lan_checkbox.isChecked()
+        think = False if self.no_thinking_checkbox.isChecked() else None
         if not model:
             self.connection_status.setText("Сначала найди и выбери установленную модель.")
             return
@@ -216,6 +223,7 @@ class CognitiveCycleTab(QWidget):
             self._busy = False
             self.connection_status.setText(
                 f"Подключено: {health.provider} / {health.model} — {health.details}. Тайм-аут генерации: 300 с."
+                + (" Режим thinking выключен." if think is False else " Используется режим модели по умолчанию.")
             )
             self.connection_status.setStyleSheet("")
             self.connection_status.setToolTip("")
@@ -223,7 +231,7 @@ class CognitiveCycleTab(QWidget):
 
         self._run_async(
             lambda: self.runtime.connect_chronicle(
-                model, endpoint, allow_lan=allow_lan,
+                model, endpoint, allow_lan=allow_lan, think=think,
             ),
             completed,
         )
@@ -248,6 +256,29 @@ class CognitiveCycleTab(QWidget):
             self.output.setPlainText(f"{result.status}: {result.error}")
         else:
             self.output.setPlainText(f"Результат цикла: {result.status}")
+        self.refresh()
+
+    def clear_history(self) -> None:
+        snapshot = self.runtime.cognitive_cycle.snapshot()
+        if snapshot["state"] != "stopped" or snapshot["in_flight"]:
+            return
+        answer = QMessageBox.question(
+            self,
+            "Очистка журнала когнитивных циклов",
+            "Удалить записи только реальных когнитивных циклов (cognition.cycle.*)?\n\n"
+            "Память, знания, цели, задачи, рабочий контекст и остальные события останутся нетронутыми.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            deleted = self.runtime.cognitive_cycle.clear_history()
+            self._history_ids = ()
+            self.history_list.clear()
+            self.connection_status.setText(f"Журнал циклов очищен. Удалено записей: {deleted}.")
+        except Exception as exc:
+            self._show_connection_error(f"{type(exc).__name__}: {exc}")
         self.refresh()
 
     def start_cycle(self) -> None:
@@ -307,6 +338,7 @@ class CognitiveCycleTab(QWidget):
         self.pause_button.setEnabled(state == "running")
         self.resume_button.setEnabled(state in {"paused", "pausing"})
         self.stop_button.setEnabled(state in {"running", "paused", "pausing", "stopping"})
+        self.clear_history_button.setEnabled(not self._busy and state == "stopped" and not snapshot["in_flight"])
 
         last_result = snapshot["last_result"]
         if last_result is not None and last_result.cycle_id != self._last_output_cycle:
