@@ -91,8 +91,8 @@ class AgentController:
 
     def _propose(self, user_intent: str, request_id: str, cancel_event: Event) -> ActionProposal:
         intent = user_intent.strip()
-        if not intent or len(intent) > 4000:
-            raise ValueError("Action intent must contain 1..4000 characters")
+        if not intent or len(intent) > 12000:
+            raise ValueError("Action intent must contain 1..12000 characters")
         if not self.runtime.chronicle_connected:
             raise AgentPolicyError("Chronicle must be connected before proposing an action")
         if self.runtime.cognitive_cycle.snapshot()["state"] != "stopped":
