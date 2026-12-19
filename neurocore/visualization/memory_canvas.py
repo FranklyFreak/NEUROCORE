@@ -39,7 +39,7 @@ class MemoryGraphCanvas:
                 target = np.asarray(positions[edge.target_id], dtype=np.float32)
                 edge_positions.extend((source, target))
                 edge_label_positions.append((source + target) / 2.0)
-                edge_label_text.append(edge.relation_kind)
+                edge_label_text.append(ru.association_kind(edge.relation_kind))
         if edge_positions:
             self._edges.set_data(pos=np.asarray(edge_positions, dtype=np.float32),
                                  color=(0.45, 0.62, 0.82, 0.7), width=1.7)
