@@ -57,6 +57,11 @@ class ConversationService:
         self._active_cancel: Event | None = None
         self._closed = False
 
+    @property
+    def is_busy(self) -> bool:
+        with self._lock:
+            return self._active_request_id is not None
+
     def history(self) -> tuple[ChatMessage, ...]:
         with self._lock:
             return tuple(self._messages)
@@ -86,6 +91,8 @@ class ConversationService:
             raise ValueError("Сообщение превышает допустимую длину")
         request_id = str(uuid4())
         cancel_event = Event()
+        if self.runtime.cognitive_cycle.snapshot()["state"] != "stopped":
+            raise ConversationBusyError("Stop the cognitive cycle before starting a chat request")
         with self._lock:
             if self._closed:
                 raise RuntimeError("Conversation service is closed")
