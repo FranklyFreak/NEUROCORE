@@ -214,7 +214,7 @@ class NeuroCore:
         endpoint: str | None = None,
         *,
         allow_lan: bool = False,
-        timeout_seconds: float = 60.0,
+        timeout_seconds: float = 300.0,
         temperature: float = 0.2,
         num_ctx: int = 4096,
     ):
@@ -241,7 +241,7 @@ class NeuroCore:
         self.llm.provider = provider
         self.ollama_endpoint = config.endpoint
         self.allow_ollama_lan = config.allow_lan
-        self.cognitive_cycle.stop_timeout_seconds = config.timeout_seconds + 5.0
+        self.cognitive_cycle.stop_timeout_seconds = config.timeout_seconds + 10.0
         self.chronicle_connected = True
         self.emit(
             "llm.chronicle_connected", "llm.ollama_provider",
@@ -261,7 +261,7 @@ class NeuroCore:
             allow_lan=current.allow_lan,
         ))
         self.llm.provider = self.chronicle_provider
-        self.cognitive_cycle.stop_timeout_seconds = 70.0
+        self.cognitive_cycle.stop_timeout_seconds = 310.0
         was_connected = self.chronicle_connected
         self.chronicle_connected = False
         if was_connected:
