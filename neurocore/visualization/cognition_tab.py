@@ -188,6 +188,7 @@ class CognitiveCycleTab(QWidget):
         self._busy = False
         if result.response_text:
             self.output.setPlainText(result.response_text)
+            self.ttft_label.setText(f"TTFT: {result.ttft_ms} мс · генерация: {result.generation_duration_ms} мс · цикл: {result.duration_ms} мс")
         elif result.error:
             self.output.setPlainText(f"{result.status}: {result.error}")
         else:
@@ -258,7 +259,7 @@ class CognitiveCycleTab(QWidget):
             if last_result.response_text:
                 self.output.setPlainText(last_result.response_text)
                 self._last_stream_text = last_result.response_text
-                self.ttft_label.setText(f"TTFT: {last_result.ttft_ms} мс · полная генерация: {last_result.duration_ms} мс")
+                self.ttft_label.setText(f"TTFT: {last_result.ttft_ms} мс · генерация: {last_result.generation_duration_ms} мс · цикл: {last_result.duration_ms} мс")
             elif last_result.error:
                 self.output.setPlainText(f"{last_result.status}: {last_result.error}")
             elif last_result.status != "skipped_no_context":
@@ -274,7 +275,7 @@ class CognitiveCycleTab(QWidget):
                 detail = data.get("response_text") or data.get("error") or ""
                 metrics = ""
                 if "ttft_ms" in data:
-                    metrics = f" · TTFT {data.get('ttft_ms')} мс · всего {data.get('duration_ms', 0)} мс"
+                    metrics = f" · TTFT {data.get('ttft_ms')} мс · генерация {data.get('generation_duration_ms', 0)} мс · цикл {data.get('duration_ms', 0)} мс"
                 line = (
                     f"{event['occurred_at']} · "
                     f"{ru.event_type(event['event_type'])} · {event['message']}"
