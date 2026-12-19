@@ -230,14 +230,22 @@ class WorkingMemoryTests(unittest.TestCase):
             self.runtime.working_memory.add_text(context.context_id, "Новый", "test", priority=1.0)
         self.assertEqual(self.runtime.working_memory.get_item(focused.item_id).focus_source, "legacy")
 
-    def test_add_operation_is_idempotent_and_payload_conflicts_are_rejected(self) -> None:
+    def test_add_operation_is_idempotent_even_after_eviction_and_payload_conflicts_are_rejected(self) -> None:
+        context = self.runtime.working_memory.create_context("Идемпотентность", "test", capacity=1)
         first = self.runtime.working_memory.add_text(
-            self.context.context_id, "Идемпотентная запись", "test:user", operation_id="stable-op",
+            context.context_id, "Идемпотентная запись", "test:user",
+            priority=0.1, operation_id="stable-op",
+        )
+        self.runtime.working_memory.add_text(
+            context.context_id, "Более важная запись", "test:user",
+            priority=0.9, operation_id="second-op",
         )
         replay = self.runtime.working_memory.add_text(
-            self.context.context_id, "Идемпотентная запись", "test:user", operation_id="stable-op",
+            context.context_id, "Идемпотентная запись", "test:user",
+            priority=0.1, operation_id="stable-op",
         )
         self.assertEqual(replay.item_id, first.item_id)
+        self.assertEqual(replay.status, "evicted")
         self.assertEqual(
             self.runtime.store._connection.execute(
                 "SELECT COUNT(*) FROM working_item_add_audit WHERE operation_id='stable-op'"
