@@ -1,6 +1,7 @@
 """Opt-in Ollama HTTP adapter with loopback-only defaults and no tool execution."""
 from __future__ import annotations
 
+import http.client
 import ipaddress
 import json
 import socket
@@ -45,10 +46,13 @@ class OllamaConfig:
     max_request_bytes: int = 256_000
     max_response_bytes: int = 1_000_000
     allow_lan: bool = False
+    catalog_timeout_seconds: float = 20.0
 
     def __post_init__(self) -> None:
         if self.timeout_seconds <= 0 or self.timeout_seconds > 600:
             raise ValueError("timeout_seconds must be in (0, 600]")
+        if self.catalog_timeout_seconds <= 0 or self.catalog_timeout_seconds > 60:
+            raise ValueError("catalog_timeout_seconds must be in (0, 60]")
         if not 0.0 <= self.temperature <= 2.0:
             raise ValueError("temperature must be between 0 and 2")
         if not isinstance(self.num_ctx, int) or not 256 <= self.num_ctx <= 262144:
@@ -117,10 +121,15 @@ class OllamaProvider:
             with self._opener.open(request, timeout=timeout_seconds or self.config.timeout_seconds) as response:
                 raw = response.read(self.config.max_response_bytes + 1)
         except HTTPError as exc:
-            body = exc.read(min(self.config.max_response_bytes, 4096)).decode("utf-8", "replace")
+            try:
+                body = exc.read(min(self.config.max_response_bytes, 4096)).decode("utf-8", "replace")
+            except (OSError, http.client.HTTPException):
+                body = "response body could not be read"
             raise ProviderResponseError(f"Ollama returned HTTP {exc.code}: {body[:1000]}") from exc
-        except (URLError, TimeoutError, OSError) as exc:
-            raise ProviderUnavailableError(f"Ollama is unavailable: {exc}") from exc
+        except (URLError, TimeoutError, OSError, http.client.HTTPException) as exc:
+            reason = getattr(exc, "reason", None)
+            detail = str(reason or exc).strip() or type(exc).__name__
+            raise ProviderUnavailableError(f"Ollama is unavailable: {detail}") from exc
         if len(raw) > self.config.max_response_bytes:
             raise ProviderResponseError("Ollama response exceeds configured size limit")
         try:
@@ -138,7 +147,7 @@ class OllamaProvider:
             headers={"Accept": "application/json"},
             method="GET",
         )
-        payload = self._read_json(request, timeout_seconds=min(self.config.timeout_seconds, 10.0))
+        payload = self._read_json(request, timeout_seconds=self.config.catalog_timeout_seconds)
         models = payload.get("models")
         if not isinstance(models, list):
             raise ProviderResponseError("Ollama /api/tags response has no models list")
