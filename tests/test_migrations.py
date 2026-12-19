@@ -750,6 +750,131 @@ class MigrationTests(unittest.TestCase):
             finally:
                 check.close()
 
+    def _create_schema13_database_with_working_memory_history(self, data_dir):
+        from unittest.mock import patch
+        with patch.object(SQLiteStore, "SCHEMA_VERSION", 13):
+            runtime = NeuroCore(data_dir)
+            context = runtime.working_memory.create_context("B3 migration context", "test:migration")
+            item = runtime.working_memory.add_text(context.context_id, "Persisted item", "test:migration")
+            runtime.working_memory.focus(item.item_id)
+            runtime.working_memory.route_item(
+                item.item_id, "knowledge.concept_service", "Preserve route during B3 migration",
+            )
+            runtime.store._connection.execute(
+                """INSERT INTO attention_decisions(
+                    decision_id,context_id,selected_item_id,decision_source,reason,candidates_json,occurred_at
+                ) VALUES(?,?,?,?,?,?,?)""",
+                ("b3-migration-decision", context.context_id, item.item_id,
+                 "explicit_recompute", "migration_fixture", "[]", "2026-12-19T00:00:00+00:00"),
+            )
+            runtime.store._connection.commit()
+            runtime.close()
+        return data_dir / "neurocore.sqlite3", context.context_id, item.item_id
+
+    def test_schema13_to14_preserves_working_memory_children_and_checkpoint(self):
+        with TemporaryDirectory() as temp:
+            data_dir = Path(temp)
+            path, context_id, item_id = self._create_schema13_database_with_working_memory_history(data_dir)
+            store = SQLiteStore(path)
+            try:
+                self.assertEqual(
+                    store._connection.execute(
+                        "SELECT value FROM metadata WHERE key='schema_version'"
+                    ).fetchone()[0],
+                    "14",
+                )
+                item = store.get_working_item(item_id)
+                self.assertEqual(item["status"], "active")
+                self.assertEqual(item["focus_source"], "manual")
+                self.assertEqual(store.working_routes(item_id)[0]["status"], "emitted")
+                self.assertEqual(
+                    store._connection.execute(
+                        "SELECT COUNT(*) FROM attention_decisions WHERE decision_id='b3-migration-decision'"
+                    ).fetchone()[0],
+                    1,
+                )
+                sql = store._connection.execute(
+                    "SELECT sql FROM sqlite_master WHERE type='table' AND name='working_items'"
+                ).fetchone()[0]
+                self.assertIn("'evicted'", sql)
+                self.assertIsNotNone(store._connection.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='working_item_add_audit'"
+                ).fetchone())
+                self.assertEqual(store._connection.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+                self.assertEqual(store._connection.execute("PRAGMA foreign_key_check").fetchall(), [])
+                self.assertEqual(store.get_working_context(context_id)["status"], "active")
+            finally:
+                store.close()
+            backups = list(data_dir.glob("neurocore.sqlite3.pre-migration-v13-*.bak"))
+            self.assertEqual(len(backups), 1)
+            backup = sqlite3.connect(backups[0])
+            try:
+                self.assertEqual(backup.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+                self.assertEqual(backup.execute("PRAGMA foreign_key_check").fetchall(), [])
+                self.assertEqual(
+                    backup.execute("SELECT value FROM metadata WHERE key='schema_version'").fetchone()[0],
+                    "13",
+                )
+            finally:
+                backup.close()
+
+    def test_schema13_to14_failure_rolls_back_rebuilt_tables(self):
+        with TemporaryDirectory() as temp:
+            data_dir = Path(temp)
+            path, _context_id, item_id = self._create_schema13_database_with_working_memory_history(data_dir)
+            original = SQLiteStore._migrate_13_to_14
+
+            def fail_after_schema_change(store):
+                original(store)
+                raise RuntimeError("injected B3 migration failure")
+
+            with patch.object(SQLiteStore, "_migrate_13_to_14", fail_after_schema_change):
+                with self.assertRaisesRegex(RuntimeError, "injected B3 migration failure"):
+                    SQLiteStore(path)
+            check = sqlite3.connect(path)
+            try:
+                self.assertEqual(
+                    check.execute("SELECT value FROM metadata WHERE key='schema_version'").fetchone()[0],
+                    "13",
+                )
+                sql = check.execute(
+                    "SELECT sql FROM sqlite_master WHERE type='table' AND name='working_items'"
+                ).fetchone()[0]
+                self.assertNotIn("'evicted'", sql)
+                self.assertIsNone(check.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='working_item_add_audit'"
+                ).fetchone())
+                self.assertEqual(
+                    check.execute("SELECT status FROM working_items WHERE item_id=?", (item_id,)).fetchone()[0],
+                    "active",
+                )
+                self.assertEqual(check.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+                self.assertEqual(check.execute("PRAGMA foreign_key_check").fetchall(), [])
+            finally:
+                check.close()
+
+    def test_schema13_to14_is_blocked_when_step_backup_fails(self):
+        with TemporaryDirectory() as temp:
+            data_dir = Path(temp)
+            path, _context_id, _item_id = self._create_schema13_database_with_working_memory_history(data_dir)
+            with patch.object(
+                SQLiteStore, "_create_migration_backup",
+                side_effect=RuntimeError("schema 13 backup verification failed"),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "schema 13 backup verification failed"):
+                    SQLiteStore(path)
+            check = sqlite3.connect(path)
+            try:
+                self.assertEqual(
+                    check.execute("SELECT value FROM metadata WHERE key='schema_version'").fetchone()[0],
+                    "13",
+                )
+                self.assertIsNone(check.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='working_item_add_audit'"
+                ).fetchone())
+            finally:
+                check.close()
+
     def test_database_from_newer_schema_is_rejected_without_modification(self):
         with TemporaryDirectory() as temp:
             path = Path(temp) / "neurocore.sqlite3"
