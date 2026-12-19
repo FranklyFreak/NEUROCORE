@@ -12,7 +12,7 @@ from neurocore.core.events import SystemEvent
 
 
 class SQLiteStore:
-    SCHEMA_VERSION = 12
+    SCHEMA_VERSION = 13
 
     def __init__(self, database_path: Path) -> None:
         self.database_path = Path(database_path)
@@ -307,6 +307,7 @@ class SQLiteStore:
             10: self._migrate_9_to_10,
             11: self._migrate_10_to_11,
             12: self._migrate_11_to_12,
+            13: self._migrate_12_to_13,
         }
         row = self._connection.execute(
             "SELECT value FROM metadata WHERE key='schema_version'"
@@ -608,6 +609,102 @@ class SQLiteStore:
             "INSERT INTO schema_migrations(version, applied_at, description) VALUES(12, ?, ?)",
             (datetime.now(timezone.utc).isoformat(),
              "Add explicit goal hierarchy, lifecycle audit and optional task-goal links"),
+        )
+
+    def _migrate_12_to_13(self) -> None:
+        """Add persisted current-context selection and auditable attention focus."""
+        from datetime import datetime, timezone
+
+        self._connection.execute(
+            """CREATE TABLE working_memory_state (
+                singleton_id INTEGER PRIMARY KEY CHECK(singleton_id = 1),
+                current_context_id TEXT REFERENCES working_contexts(context_id) ON DELETE RESTRICT
+            )"""
+        )
+        self._connection.execute(
+            "INSERT INTO working_memory_state(singleton_id,current_context_id) VALUES(1,NULL)"
+        )
+        self._connection.execute(
+            "ALTER TABLE working_items ADD COLUMN focus_source TEXT "
+            "CHECK(focus_source IS NULL OR focus_source IN ('manual','automatic','legacy'))"
+        )
+        self._connection.execute(
+            "UPDATE working_items SET focus_source='legacy' WHERE focused=1"
+        )
+        self._connection.execute(
+            """CREATE TRIGGER trg_working_items_focus_source_insert
+               BEFORE INSERT ON working_items
+               WHEN (NEW.focused=1 AND NEW.focus_source IS NULL)
+                    OR (NEW.focused=0 AND NEW.focus_source IS NOT NULL)
+               BEGIN
+                   SELECT RAISE(ABORT, 'working item focus source mismatch');
+               END"""
+        )
+        self._connection.execute(
+            """CREATE TRIGGER trg_working_items_focus_source_update
+               BEFORE UPDATE OF focused,focus_source ON working_items
+               WHEN (NEW.focused=1 AND NEW.focus_source IS NULL)
+                    OR (NEW.focused=0 AND NEW.focus_source IS NOT NULL)
+               BEGIN
+                   SELECT RAISE(ABORT, 'working item focus source mismatch');
+               END"""
+        )
+        self._connection.execute(
+            """CREATE TRIGGER trg_working_memory_state_active_context
+               BEFORE UPDATE OF current_context_id ON working_memory_state
+               WHEN NEW.current_context_id IS NOT NULL
+                    AND NOT EXISTS (
+                        SELECT 1 FROM working_contexts
+                        WHERE context_id=NEW.current_context_id AND status='active'
+                    )
+               BEGIN
+                   SELECT RAISE(ABORT, 'current working context must be active');
+               END"""
+        )
+        self._connection.execute(
+            """CREATE TRIGGER trg_working_context_selected_must_remain_active
+               BEFORE UPDATE OF status ON working_contexts
+               WHEN NEW.status <> 'active'
+                    AND EXISTS (
+                        SELECT 1 FROM working_memory_state
+                        WHERE singleton_id=1 AND current_context_id=OLD.context_id
+                    )
+               BEGIN
+                   SELECT RAISE(ABORT, 'clear current context before pausing or closing it');
+               END"""
+        )
+        self._connection.execute(
+            """CREATE TABLE attention_decisions (
+                decision_id TEXT PRIMARY KEY,
+                context_id TEXT NOT NULL REFERENCES working_contexts(context_id) ON DELETE RESTRICT,
+                selected_item_id TEXT REFERENCES working_items(item_id) ON DELETE RESTRICT,
+                decision_source TEXT NOT NULL CHECK(decision_source IN ('explicit_recompute','state_change')),
+                reason TEXT NOT NULL,
+                candidates_json TEXT NOT NULL,
+                occurred_at TEXT NOT NULL
+            )"""
+        )
+        self._connection.execute(
+            "CREATE INDEX idx_attention_decisions_context ON attention_decisions(context_id, occurred_at DESC)"
+        )
+        self._connection.execute(
+            """CREATE TRIGGER trg_attention_decisions_immutable_update
+               BEFORE UPDATE ON attention_decisions
+               BEGIN
+                   SELECT RAISE(ABORT, 'attention decisions are append-only');
+               END"""
+        )
+        self._connection.execute(
+            """CREATE TRIGGER trg_attention_decisions_immutable_delete
+               BEFORE DELETE ON attention_decisions
+               BEGIN
+                   SELECT RAISE(ABORT, 'attention decisions are append-only');
+               END"""
+        )
+        self._connection.execute(
+            "INSERT INTO schema_migrations(version, applied_at, description) VALUES(13, ?, ?)",
+            (datetime.now(timezone.utc).isoformat(),
+             "Add current working context, focus provenance and attention decision journal"),
         )
 
     def save_component(self, component: ComponentDescriptor) -> None:
