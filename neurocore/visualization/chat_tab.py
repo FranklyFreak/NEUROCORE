@@ -107,20 +107,24 @@ class ChronicleChatTab(QWidget):
         controls = QHBoxLayout()
         self.send_button = QPushButton("Отправить")
         self.propose_button = QPushButton("Предложить действие")
+        self.autonomous_button = QPushButton("Самостоятельный ход")
         self.cancel_button = QPushButton("Стоп")
         self.clear_button = QPushButton("Очистить диалог")
         controls.addWidget(self.send_button)
         controls.addWidget(self.propose_button)
+        controls.addWidget(self.autonomous_button)
         controls.addWidget(self.cancel_button)
         controls.addStretch(1)
         controls.addWidget(self.clear_button)
         root.addLayout(controls)
         self.send_button.clicked.connect(self.send_message)
         self.propose_button.clicked.connect(self.propose_action)
+        self.autonomous_button.clicked.connect(self.autonomous_step)
         self.cancel_button.clicked.connect(self.cancel_request)
         self.clear_button.clicked.connect(self.clear_dialog)
         self.cancel_button.setEnabled(False)
         self.propose_button.setEnabled(False)
+        self.autonomous_button.setEnabled(False)
 
     def _render_history(self) -> None:
         lines = []
@@ -156,6 +160,7 @@ class ChronicleChatTab(QWidget):
         self.status.setText("Хроника отвечает…")
         self.send_button.setEnabled(False)
         self.propose_button.setEnabled(False)
+        self.autonomous_button.setEnabled(False)
         self.cancel_button.setEnabled(True)
         self.clear_button.setEnabled(False)
         worker = _ChatWorker(self.runtime, user_text)
@@ -167,6 +172,21 @@ class ChronicleChatTab(QWidget):
         self.pool.start(worker)
 
     def propose_action(self) -> None:
+        request = self.input.toPlainText().strip()
+        if not request:
+            self.status.setText("Опиши, какое действие Хроника должна предложить.")
+            return
+        self._start_agent_proposal(request)
+
+    def autonomous_step(self) -> None:
+        self._start_agent_proposal(
+            "Самостоятельно оцени текущее фактическое состояние NEUROCORE по переданному контексту. "
+            "Выбери ровно одно полезное действие из разрешённого списка, если оно действительно необходимо. "
+            "Не создавай вымышленные цели, задачи, воспоминания, понятия или контексты. "
+            "Если безопасное полезное действие не обосновано реальными данными, верни action_type none."
+        )
+
+    def _start_agent_proposal(self, request: str) -> None:
         if self._busy:
             return
         if not self.runtime.chronicle_connected:
@@ -174,10 +194,6 @@ class ChronicleChatTab(QWidget):
             return
         if self.runtime.cognitive_cycle.snapshot()["state"] != "stopped":
             self.status.setText("Останови когнитивный цикл перед предложением действия.")
-            return
-        request = self.input.toPlainText().strip()
-        if not request:
-            self.status.setText("Опиши, какое действие Хроника должна предложить.")
             return
         history = self.runtime.conversation.history()
         dialogue = "\n".join(
@@ -269,6 +285,7 @@ class ChronicleChatTab(QWidget):
     def _update_controls(self) -> None:
         self.send_button.setEnabled(self.runtime.chronicle_connected and not self._busy)
         self.propose_button.setEnabled(self.runtime.chronicle_connected and not self._busy)
+        self.autonomous_button.setEnabled(self.runtime.chronicle_connected and not self._busy)
         self.cancel_button.setEnabled(self._busy)
         self.clear_button.setEnabled(not self._busy)
 
@@ -304,6 +321,7 @@ class ChronicleChatTab(QWidget):
             connected = self.runtime.chronicle_connected
             self.send_button.setEnabled(connected and not self._busy)
             self.propose_button.setEnabled(connected and not self._busy)
+            self.autonomous_button.setEnabled(connected and not self._busy)
             if not connected:
                 self.status.setText("Хроника отключена. Подключи её на вкладке «Когнитивный цикл».")
 
