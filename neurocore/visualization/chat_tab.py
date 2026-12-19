@@ -4,7 +4,7 @@ from __future__ import annotations
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal
 from PySide6.QtWidgets import (
     QCheckBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QMessageBox, QPlainTextEdit, QPushButton,
-    QVBoxLayout, QWidget,
+    QVBoxLayout, QWidget, QScrollArea,
 )
 
 from neurocore.core.runtime import NeuroCore
@@ -72,30 +72,29 @@ class ChronicleChatTab(QWidget):
         permission_layout = QVBoxLayout(permissions)
         permission_note = QLabel(
             "По умолчанию всё выключено. Разрешения действуют только до закрытия приложения; "
-            "модель не может выдавать их себе."
+            "модель не может выдавать их себе. Операции с изменением или удалением существующих данных "
+            "всегда требуют отдельного подтверждения."
         )
         permission_note.setWordWrap(True)
         permission_layout.addWidget(permission_note)
         self.permission_checks = {}
-        permission_labels = {
-            "task.create": "Автоматически создавать задачи",
-            "goal.create": "Автоматически создавать цели",
-            "working_memory.add_text": "Автоматически добавлять записи в рабочую память",
-            "working_memory.select_context": "Автоматически переключать рабочий контекст",
-            "working_memory.set_priority": "Автоматически менять приоритет элементов внимания",
-            "attention.recompute": "Автоматически пересчитывать внимание",
-            "memory.create": "Автоматически сохранять воспоминания и знания",
-            "concept.create": "Автоматически создавать понятия",
-        }
-        for action_type, label in permission_labels.items():
-            checkbox = QCheckBox(label)
+        for action_type, label in sorted(self.runtime.agent.ACTION_LABELS.items()):
+            checkbox = QCheckBox(f"Автоматически: {label.lower()}")
             checkbox.setChecked(self.runtime.agent.auto_allowed(action_type))
-            checkbox.toggled.connect(
-                lambda enabled, kind=action_type: self.runtime.agent.set_auto_allowed(kind, enabled)
-            )
+            if action_type in self.runtime.agent.ALWAYS_CONFIRM_ACTIONS:
+                checkbox.setEnabled(False)
+                checkbox.setToolTip("Защитное правило: это действие всегда требует отдельного подтверждения.")
+            else:
+                checkbox.toggled.connect(
+                    lambda enabled, kind=action_type: self.runtime.agent.set_auto_allowed(kind, enabled)
+                )
             self.permission_checks[action_type] = checkbox
             permission_layout.addWidget(checkbox)
-        root.addWidget(permissions)
+        permission_scroll = QScrollArea()
+        permission_scroll.setWidgetResizable(True)
+        permission_scroll.setMaximumHeight(190)
+        permission_scroll.setWidget(permissions)
+        root.addWidget(permission_scroll)
         self.transcript = QPlainTextEdit()
         self.transcript.setReadOnly(True)
         self.transcript.setMaximumBlockCount(3000)
