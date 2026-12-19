@@ -34,6 +34,20 @@ class _ChatWorker(QRunnable):
             self.signals.failed.emit(f"{type(exc).__name__}: {exc}")
 
 
+class _ProposalWorker(QRunnable):
+    def __init__(self, runtime: NeuroCore, intent: str) -> None:
+        super().__init__()
+        self.runtime = runtime
+        self.intent = intent
+        self.signals = _ChatSignals()
+
+    def run(self) -> None:
+        try:
+            self.signals.finished.emit(self.runtime.agent.propose(self.intent))
+        except Exception as exc:
+            self.signals.failed.emit(f"{type(exc).__name__}: {exc}")
+
+
 class ChronicleChatTab(QWidget):
     """Chat presentation only; all model and conversation work stays in services."""
 
@@ -41,7 +55,7 @@ class ChronicleChatTab(QWidget):
         super().__init__()
         self.runtime = runtime
         self.pool = QThreadPool(self)
-        self._worker: _ChatWorker | None = None
+        self._worker: QRunnable | None = None
         self._busy = False
         self._stream_started = False
         self._build_ui()
@@ -63,17 +77,21 @@ class ChronicleChatTab(QWidget):
         root.addWidget(self.input)
         controls = QHBoxLayout()
         self.send_button = QPushButton("Отправить")
+        self.propose_button = QPushButton("Предложить действие")
         self.cancel_button = QPushButton("Стоп")
         self.clear_button = QPushButton("Очистить диалог")
         controls.addWidget(self.send_button)
+        controls.addWidget(self.propose_button)
         controls.addWidget(self.cancel_button)
         controls.addStretch(1)
         controls.addWidget(self.clear_button)
         root.addLayout(controls)
         self.send_button.clicked.connect(self.send_message)
+        self.propose_button.clicked.connect(self.propose_action)
         self.cancel_button.clicked.connect(self.cancel_request)
         self.clear_button.clicked.connect(self.clear_dialog)
         self.cancel_button.setEnabled(False)
+        self.propose_button.setEnabled(False)
 
     def _render_history(self) -> None:
         lines = []
@@ -107,6 +125,7 @@ class ChronicleChatTab(QWidget):
         self._busy = True
         self.status.setText("Хроника отвечает…")
         self.send_button.setEnabled(False)
+        self.propose_button.setEnabled(False)
         self.cancel_button.setEnabled(True)
         self.clear_button.setEnabled(False)
         worker = _ChatWorker(self.runtime, user_text)
@@ -116,6 +135,70 @@ class ChronicleChatTab(QWidget):
         worker.signals.failed.connect(self._on_failed)
         self._worker = worker
         self.pool.start(worker)
+
+    def propose_action(self) -> None:
+        if self._busy:
+            return
+        if not self.runtime.chronicle_connected:
+            self.status.setText("Сначала подключи Хронику.")
+            return
+        if self.runtime.cognitive_cycle.snapshot()["state"] != "stopped":
+            self.status.setText("Останови когнитивный цикл перед предложением действия.")
+            return
+        request = self.input.toPlainText().strip()
+        if not request:
+            self.status.setText("Опиши, какое действие Хроника должна предложить.")
+            return
+        history = self.runtime.conversation.history()
+        dialogue = "\\n".join(
+            ("Пользователь: " if item.role == "user" else "Хроника: ") + item.content
+            for item in history[-8:]
+        )
+        intent = (f"Контекст последнего диалога:\\n{dialogue}\\n\\nНовая просьба пользователя:\\n{request}")[-12000:]
+        self._busy = True
+        self.status.setText("Хроника формирует предложение. Никакие изменения пока не выполняются…")
+        self.send_button.setEnabled(False)
+        self.propose_button.setEnabled(False)
+        self.cancel_button.setEnabled(False)
+        self.clear_button.setEnabled(False)
+        worker = _ProposalWorker(self.runtime, intent)
+        worker.setAutoDelete(False)
+        worker.signals.finished.connect(self._on_proposal_ready)
+        worker.signals.failed.connect(self._on_failed)
+        self._worker = worker
+        self.pool.start(worker)
+
+    def _on_proposal_ready(self, proposal: object) -> None:
+        self._worker = None
+        self._busy = False
+        self._update_controls()
+        import json
+        details = (
+            f"Действие: {proposal.action_type}\\n"
+            f"Намерение: {proposal.intent}\\n"
+            f"Аргументы:\\n{json.dumps(proposal.arguments, ensure_ascii=False, indent=2)}\\n\\n"
+            f"Обоснование: {proposal.rationale}\\n"
+            f"Ожидаемый эффект: {proposal.expected_effect}\\n"
+            f"Риск: {proposal.risk}\\n\\n"
+            "Выполнить это действие через штатный сервис NEUROCORE?"
+        )
+        answer = QMessageBox.question(
+            self, "Подтверждение действия Хроники", details,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        try:
+            if answer == QMessageBox.StandardButton.Yes:
+                result = self.runtime.agent.execute(proposal.proposal_id, approved=True)
+                self.status.setText(
+                    f"Действие выполнено: {proposal.action_type} · {type(result).__name__}"
+                )
+            else:
+                self.runtime.agent.reject(proposal.proposal_id)
+                self.status.setText("Предложение отклонено. Состояние системы не изменено.")
+        except Exception as exc:
+            self.status.setText(f"Действие не выполнено: {type(exc).__name__}: {exc}")
+        self._update_controls()
 
     def _on_delta(self, fragment: str, ttft_ms: object) -> None:
         cursor = self.transcript.textCursor()
@@ -141,6 +224,7 @@ class ChronicleChatTab(QWidget):
 
     def _update_controls(self) -> None:
         self.send_button.setEnabled(self.runtime.chronicle_connected and not self._busy)
+        self.propose_button.setEnabled(self.runtime.chronicle_connected and not self._busy)
         self.cancel_button.setEnabled(self._busy)
         self.clear_button.setEnabled(not self._busy)
 
@@ -171,7 +255,8 @@ class ChronicleChatTab(QWidget):
     def refresh_connection_state(self) -> None:
         if not self._busy:
             connected = self.runtime.chronicle_connected
-            self.send_button.setEnabled(connected)
+            self.send_button.setEnabled(connected and not self._busy)
+            self.propose_button.setEnabled(connected and not self._busy)
             if not connected:
                 self.status.setText("Хроника отключена. Подключи её на вкладке «Когнитивный цикл».")
 
