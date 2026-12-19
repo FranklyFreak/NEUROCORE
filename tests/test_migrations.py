@@ -165,6 +165,145 @@ class MigrationTests(unittest.TestCase):
             finally:
                 check.close()
 
+    def _create_schema10_database_with_legacy_link(self, data_dir):
+        from unittest.mock import patch
+        from uuid import uuid4
+        with patch.object(SQLiteStore, "SCHEMA_VERSION", 10):
+            runtime = NeuroCore(data_dir)
+            first = runtime.memory.create("episodic", "Legacy event", "legacy:test")
+            second = runtime.memory.create("semantic", "Legacy fact", "legacy:test")
+            link_id = str(uuid4())
+            runtime.store._connection.execute(
+                """INSERT INTO memory_links(
+                    link_id,source_id,target_id,relation_type,rationale,created_at,source,strength
+                ) VALUES(?,?,?,?,?,?,?,?)""",
+                (link_id, first.memory_id, second.memory_id, "  Custom / Raw  ",
+                 "Legacy rationale", "2026-12-19T00:00:00+00:00", "legacy:source", 0.42),
+            )
+            runtime.close()
+        return data_dir / "neurocore.sqlite3", link_id
+
+    def test_schema10_to11_preserves_legacy_rows_and_creates_verified_step_backup(self):
+        from unittest.mock import patch
+        with TemporaryDirectory() as temp:
+            data_dir = Path(temp)
+            path, link_id = self._create_schema10_database_with_legacy_link(data_dir)
+            with patch.object(SQLiteStore, "SCHEMA_VERSION", 11):
+                store = SQLiteStore(path)
+            try:
+                link = next(item for item in store.memory_links() if item.link_id == link_id)
+                self.assertEqual(link.relation_kind, "legacy_custom")
+                self.assertEqual(link.relation_type, "  Custom / Raw  ")
+                self.assertEqual(link.strength, 0.42)
+                self.assertEqual(
+                    store._connection.execute(
+                        "SELECT value FROM metadata WHERE key='schema_version'"
+                    ).fetchone()[0],
+                    "11",
+                )
+                self.assertEqual(
+                    store._connection.execute(
+                        "SELECT COUNT(*) FROM schema_migrations WHERE version=11"
+                    ).fetchone()[0],
+                    1,
+                )
+            finally:
+                store.close()
+
+            backups = list(data_dir.glob("neurocore.sqlite3.pre-migration-v10-*.bak"))
+            self.assertEqual(len(backups), 1)
+            backup = sqlite3.connect(backups[0])
+            try:
+                self.assertEqual(backup.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+                self.assertEqual(backup.execute("PRAGMA foreign_key_check").fetchall(), [])
+                self.assertEqual(
+                    backup.execute("SELECT value FROM metadata WHERE key='schema_version'").fetchone()[0],
+                    "10",
+                )
+                self.assertNotIn(
+                    "relation_kind",
+                    {row[1] for row in backup.execute("PRAGMA table_info(memory_links)")},
+                )
+            finally:
+                backup.close()
+
+    def test_schema10_to11_failure_rolls_back_every_schema_change(self):
+        from unittest.mock import patch
+        with TemporaryDirectory() as temp:
+            data_dir = Path(temp)
+            path, _link_id = self._create_schema10_database_with_legacy_link(data_dir)
+            original = SQLiteStore._migrate_10_to_11
+
+            def fail_after_migration(store):
+                original(store)
+                raise RuntimeError("injected B0 migration failure")
+
+            with patch.object(SQLiteStore, "SCHEMA_VERSION", 11), \\
+                 patch.object(SQLiteStore, "_migrate_10_to_11", fail_after_migration):
+                with self.assertRaisesRegex(RuntimeError, "injected B0 migration failure"):
+                    SQLiteStore(path)
+
+            check = sqlite3.connect(path)
+            try:
+                self.assertEqual(
+                    check.execute("SELECT value FROM metadata WHERE key='schema_version'").fetchone()[0],
+                    "10",
+                )
+                self.assertNotIn(
+                    "relation_kind",
+                    {row[1] for row in check.execute("PRAGMA table_info(memory_links)")},
+                )
+                self.assertEqual(
+                    check.execute(
+                        "SELECT COUNT(*) FROM sqlite_master WHERE name IN "
+                        "('uq_memory_links_typed_directed','uq_memory_links_typed_symmetric',"
+                        "'trg_memory_links_no_legacy_insert','memory_link_reclassification_audit')"
+                    ).fetchone()[0],
+                    0,
+                )
+                self.assertEqual(
+                    check.execute("SELECT COUNT(*) FROM schema_migrations WHERE version=11").fetchone()[0],
+                    0,
+                )
+            finally:
+                check.close()
+
+            backups = list(data_dir.glob("neurocore.sqlite3.pre-migration-v10-*.bak"))
+            self.assertEqual(len(backups), 1)
+            backup = sqlite3.connect(backups[0])
+            try:
+                self.assertEqual(backup.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+                self.assertEqual(backup.execute("PRAGMA foreign_key_check").fetchall(), [])
+                self.assertEqual(
+                    backup.execute("SELECT value FROM metadata WHERE key='schema_version'").fetchone()[0],
+                    "10",
+                )
+            finally:
+                backup.close()
+
+    def test_schema10_to11_is_blocked_when_step_backup_fails(self):
+        from unittest.mock import patch
+        with TemporaryDirectory() as temp:
+            data_dir = Path(temp)
+            path, _link_id = self._create_schema10_database_with_legacy_link(data_dir)
+            with patch.object(SQLiteStore, "SCHEMA_VERSION", 11), \\
+                 patch.object(SQLiteStore, "_create_migration_backup",
+                              side_effect=RuntimeError("backup verification failed")):
+                with self.assertRaisesRegex(RuntimeError, "backup verification failed"):
+                    SQLiteStore(path)
+            check = sqlite3.connect(path)
+            try:
+                self.assertEqual(
+                    check.execute("SELECT value FROM metadata WHERE key='schema_version'").fetchone()[0],
+                    "10",
+                )
+                self.assertNotIn(
+                    "relation_kind",
+                    {row[1] for row in check.execute("PRAGMA table_info(memory_links)")},
+                )
+            finally:
+                check.close()
+
     def test_database_from_newer_schema_is_rejected_without_modification(self):
         with TemporaryDirectory() as temp:
             path = Path(temp) / "neurocore.sqlite3"
