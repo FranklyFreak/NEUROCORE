@@ -38,7 +38,7 @@ class ConversationService:
         *,
         max_turns: int = 20,
         max_message_chars: int = 8000,
-        max_history_chars: int = 16000,
+        max_history_chars: int = 10000,
     ) -> None:
         if not 1 <= max_turns <= 100:
             raise ValueError("max_turns must be between 1 and 100")
