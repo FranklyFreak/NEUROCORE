@@ -329,4 +329,5 @@ class OllamaProvider:
         finally:
             with self._lock:
                 self._cancel_events.pop(request.request_id, None)
+                self._active_sockets.pop(request.request_id, None)
                 self._in_flight_ids.discard(request.request_id)
