@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from uuid import uuid4
 
 from PySide6.QtCore import Qt, QTimer, QDateTime
 from PySide6.QtWidgets import (
@@ -162,12 +163,35 @@ class MainWindow(QMainWindow):
 
         link_group = QGroupBox("Явная ассоциация между двумя выбранными записями")
         link_form = QFormLayout(link_group)
-        self.link_type = QLineEdit(); self.link_type.setPlaceholderText("например: связан_с")
+        self.link_type = QComboBox()
+        for label, kind in (
+            ("Связано с", "related_to"), ("Подтверждает", "supports"),
+            ("Противоречит", "contradicts"), ("Вызывает", "causes"),
+            ("Предшествует", "precedes"), ("Получено из", "derived_from"),
+        ):
+            self.link_type.addItem(label, kind)
         self.link_rationale = QLineEdit(); self.link_rationale.setPlaceholderText("Почему эти записи связаны?")
-        self.link_button = QPushButton("Создать связь для двух выбранных записей")
+        self.link_button = QPushButton("Создать типизированную связь для двух выбранных записей")
         self.link_button.clicked.connect(self._create_memory_link)
         link_form.addRow("Тип связи:", self.link_type); link_form.addRow("Основание:", self.link_rationale)
-        link_form.addRow(self.link_button); left_layout.addWidget(link_group)
+        link_form.addRow(self.link_button)
+        self.reclassify_link_combo = QComboBox()
+        self.reclassify_kind = QComboBox()
+        for label, kind in (
+            ("Связано с", "related_to"), ("Подтверждает", "supports"),
+            ("Противоречит", "contradicts"), ("Вызывает", "causes"),
+            ("Предшествует", "precedes"), ("Получено из", "derived_from"),
+        ):
+            self.reclassify_kind.addItem(label, kind)
+        self.reclassify_rationale = QLineEdit()
+        self.reclassify_rationale.setPlaceholderText("Основание новой классификации")
+        self.reclassify_button = QPushButton("Переклассифицировать выбранную связь")
+        self.reclassify_button.clicked.connect(self._reclassify_selected_link)
+        link_form.addRow("Существующая связь:", self.reclassify_link_combo)
+        link_form.addRow("Новый тип:", self.reclassify_kind)
+        link_form.addRow("Основание:", self.reclassify_rationale)
+        link_form.addRow(self.reclassify_button)
+        left_layout.addWidget(link_group)
 
         right = QWidget(); right_layout = QVBoxLayout(right)
         right_layout.addWidget(QLabel("ГРАФ РЕАЛЬНЫХ ВОСПОМИНАНИЙ"))
@@ -874,7 +898,20 @@ class MainWindow(QMainWindow):
         if len(selected) == 1:
             memory = self.runtime.memory.get(next(iter(self.selected_memory_ids)))
             links = self.runtime.memory.links(memory.memory_id)
-            link_lines = [f"{link.relation_type}: {link.rationale} (источник: {link.source})" for link in links]
+            self.reclassify_link_combo.blockSignals(True)
+            self.reclassify_link_combo.clear()
+            for link in links:
+                self.reclassify_link_combo.addItem(
+                    f"{link.relation_kind} · исходная строка: {link.relation_type!r} · {link.link_id[:8]}",
+                    link.link_id,
+                )
+            self.reclassify_link_combo.blockSignals(False)
+            self.reclassify_button.setEnabled(bool(links))
+            link_lines = [
+                f"Типизированный тип: {link.relation_kind} · исходная строка: {link.relation_type!r}\n"
+                f"Основание: {link.rationale} (источник: {link.source})"
+                for link in links
+            ]
             semantic_score = self._semantic_scores.get(memory.memory_id)
             score_line = f"\nСемантическая близость: {semantic_score:.4f}" if semantic_score is not None else ""
             self.memory_details.setPlainText(
@@ -883,8 +920,12 @@ class MainWindow(QMainWindow):
                 f"Содержание:\n{memory.content}\n\nСвязи:\n" + ("\n".join(link_lines) if link_lines else "Пока нет связей.")
             )
         elif len(selected) > 1:
+            self.reclassify_link_combo.clear()
+            self.reclassify_button.setEnabled(False)
             self.memory_details.setPlainText(f"Выбрано записей: {len(selected)}. Для создания ассоциации выберите ровно две.")
         else:
+            self.reclassify_link_combo.clear()
+            self.reclassify_button.setEnabled(False)
             self.memory_details.setPlainText("Выберите запись памяти, чтобы посмотреть её свойства.")
         self.memory_canvas.set_graph(self.runtime.memory_graph.snapshot(), self.selected_memory_ids)
 
@@ -987,12 +1028,46 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "Нужны две записи", "Выберите ровно две записи памяти."); return
         try:
             self.runtime.memory.associate(
-                selected[0], selected[1], self.link_type.text(), self.link_rationale.text(),
+                selected[0], selected[1], self.link_type.currentData(), self.link_rationale.text(),
                 source="user:desktop_interface",
             )
         except Exception as exc:
             QMessageBox.warning(self, "Не удалось создать связь", str(exc)); return
-        self.link_type.clear(); self.link_rationale.clear(); self.refresh_memories()
+        self.link_rationale.clear(); self.refresh_memories()
+
+    def _reclassify_selected_link(self) -> None:
+        link_id = self.reclassify_link_combo.currentData()
+        if not link_id:
+            QMessageBox.information(self, "Нет выбранной связи", "Выберите существующую связь."); return
+        link = next((item for item in self.runtime.memory.links() if item.link_id == link_id), None)
+        if link is None:
+            QMessageBox.warning(self, "Связь недоступна", "Обновите список связей и повторите действие."); return
+        rationale = self.reclassify_rationale.text().strip()
+        if not rationale:
+            QMessageBox.information(self, "Нужно основание", "Укажите, почему меняется классификация."); return
+        answer = QMessageBox.question(
+            self, "Подтвердить направление связи",
+            "Переклассификация сохранит исходные source_id и target_id без перестановки. "
+            "Подтверждаешь, что это направление соответствует выбранному типу?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            self.runtime.memory.reclassify_association(
+                link_id=link.link_id,
+                relation_kind=self.reclassify_kind.currentData(),
+                expected_relation_kind=link.relation_kind,
+                rationale=rationale,
+                source="user:desktop_interface",
+                operation_id=str(uuid4()),
+                direction_confirmed=True,
+            )
+        except Exception as exc:
+            QMessageBox.warning(self, "Не удалось переклассифицировать связь", str(exc)); return
+        self.reclassify_rationale.clear()
+        self.refresh_memories(select_id=next(iter(self.selected_memory_ids)))
 
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt API name
         self._refresh_timer.stop()
