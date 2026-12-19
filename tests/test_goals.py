@@ -58,6 +58,12 @@ class GoalServiceTests(unittest.TestCase):
         active = self.runtime.goals.activate(
             parent.goal_id, "test:user", "Activate", str(uuid4()), "pending"
         )
+        active_child = self.runtime.goals.activate(
+            child.goal_id, "test:user", "Activate child", str(uuid4()), "pending"
+        )
+        self.runtime.goals.complete(
+            active_child.goal_id, "test:user", "Complete child", str(uuid4()), "active"
+        )
         self.runtime.goals.complete(
             active.goal_id, "test:user", "Complete parent", str(uuid4()), "active"
         )
