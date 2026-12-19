@@ -21,6 +21,7 @@ class CycleResult:
     provider: str = ""
     model: str = ""
     duration_ms: int = 0
+    ttft_ms: int = 0
     error: str = ""
 
 
@@ -93,6 +94,9 @@ class CognitiveCycleService:
         self._session_started: float | None = None
         self._session_cycles = 0
         self._last_result: CycleResult | None = None
+        self._stream_text = ""
+        self._active_ttft_ms: int | None = None
+        self._consecutive_failures = 0
         self._closed = False
 
     def snapshot(self) -> dict[str, Any]:
@@ -105,6 +109,9 @@ class CognitiveCycleService:
                 "max_cycles": self.max_cycles,
                 "interval_seconds": self.interval_seconds,
                 "last_result": self._last_result,
+                "streaming_text": self._stream_text,
+                "active_ttft_ms": self._active_ttft_ms,
+                "consecutive_failures": self._consecutive_failures,
             }
 
     def history(self, limit: int = 50) -> list[dict[str, Any]]:
@@ -178,6 +185,17 @@ class CognitiveCycleService:
             self._active_request_id = request_id
             cancel_event = threading.Event()
             self._active_cancel_event = cancel_event
+            self._stream_text = ""
+            self._active_ttft_ms = None
+
+        def on_delta(fragment: str) -> None:
+            with self._condition:
+                if self._stop_requested:
+                    return
+                self._stream_text = (self._stream_text + fragment)[-self.max_output_chars:]
+                if self._active_ttft_ms is None:
+                    self._active_ttft_ms = max(0, int((time.monotonic() - started) * 1000))
+                self._condition.notify_all()
 
         try:
             if context_id is None:
@@ -214,6 +232,7 @@ class CognitiveCycleService:
 
             response = self.llm_service.generate(
                 self.DEFAULT_PROMPT, request_id=request_id, cancel_event=cancel_event,
+                on_delta=on_delta,
             )
             with self._condition:
                 cancelled = self._stop_requested
@@ -245,6 +264,7 @@ class CognitiveCycleService:
                     "provider": response.provider,
                     "model": response.model,
                     "duration_ms": duration_ms,
+                    "ttft_ms": response.ttft_ms,
                     "response_text": response_text,
                 },
             )
@@ -256,6 +276,7 @@ class CognitiveCycleService:
                 provider=response.provider,
                 model=response.model,
                 duration_ms=duration_ms,
+                ttft_ms=response.ttft_ms,
                 error="" if journaled else "Could not persist cycle completion event",
             )
             self._last_result = result
@@ -291,6 +312,8 @@ class CognitiveCycleService:
                     "provider": provider_name,
                     "model": model_name,
                     "error": error,
+                    "duration_ms": max(0, int((time.monotonic() - started) * 1000)),
+                    "ttft_ms": self._active_ttft_ms,
                 },
             )
             self._last_result = result
@@ -373,13 +396,33 @@ class CognitiveCycleService:
                             {"cycles": self._session_cycles, "elapsed_seconds": elapsed},
                         )
                         break
-                self._execute_cycle()
+                result = self._execute_cycle()
                 with self._condition:
+                    if result.status == "failed":
+                        self._consecutive_failures += 1
+                        delay = min(
+                            self.interval_seconds * (2 ** min(self._consecutive_failures, 4)),
+                            300.0,
+                        )
+                        self._record(
+                            "cognition.cycle.retry_backoff",
+                            "После ошибки увеличена пауза перед повторным циклом",
+                            {"consecutive_failures": self._consecutive_failures, "retry_in_seconds": delay},
+                        )
+                    else:
+                        self._consecutive_failures = 0
+                        delay = self.interval_seconds
                     if self._stop_requested:
                         break
                     if self._session_cycles >= self.max_cycles:
                         continue
-                    self._condition.wait(timeout=self.interval_seconds)
+                    self._condition.wait(timeout=delay)
+        except Exception as exc:
+            self._record(
+                "cognition.cycle.scheduler_failed",
+                "Планировщик когнитивного цикла защищённо завершился после внутренней ошибки",
+                {"error": f"{type(exc).__name__}: {str(exc)[:500]}"},
+            )
         finally:
             with self._condition:
                 self._state = "stopped"
