@@ -53,11 +53,14 @@ class OllamaTestHandler(BaseHTTPRequestHandler):
         elif mode == "large":
             self._send(200, b'{"message":{"content":"' + b"x" * 4096 + b'"}}')
         else:
-            self._send(200, json.dumps({
-                "model": "chronicle:latest",
-                "created_at": "2026-12-19T00:00:00Z",
-                "message": {"content": "Локальный ответ"},
-            }).encode())
+            chunks = [
+                {"model": "chronicle:latest", "message": {"content": "Локальный "}, "done": False},
+                {"model": "chronicle:latest", "message": {"content": "ответ"}, "done": False},
+                {"model": "chronicle:latest", "message": {"content": ""}, "done": True,
+                 "created_at": "2026-12-19T00:00:00Z"},
+            ]
+            body = b"".join(json.dumps(item, ensure_ascii=False).encode() + b"\\n" for item in chunks)
+            self._send(200, body, "application/x-ndjson")
 
 
 class OllamaProviderTests(unittest.TestCase):
@@ -112,9 +115,20 @@ class OllamaProviderTests(unittest.TestCase):
         self.assertEqual(response.model, "chronicle:latest")
         body = OllamaTestHandler.last_request
         self.assertEqual(set(body), {"model", "messages", "stream", "options"})
-        self.assertFalse(body["stream"])
+        self.assertTrue(body["stream"])
         self.assertNotIn("tools", body)
         self.assertIn("real-item", body["messages"][0]["content"])
+
+    def test_streaming_emits_real_fragments_and_reports_ttft(self):
+        provider = self._provider()
+        received = []
+        response = provider.generate_stream(
+            LLMRequest("hello", "system"), on_delta=received.append,
+        )
+        self.assertEqual(received, ["Локальный ", "ответ"])
+        self.assertEqual(response.text, "Локальный ответ")
+        self.assertGreaterEqual(response.ttft_ms, 0)
+        self.assertGreaterEqual(response.duration_ms, response.ttft_ms)
 
     def test_malformed_and_http_error_responses_are_reported(self):
         provider = self._provider()
