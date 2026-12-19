@@ -124,6 +124,60 @@ class CognitiveContextBuilderTests(unittest.TestCase):
 
 
 
+    def test_context_uses_loaded_semantic_index_and_labels_evidence(self):
+        memory = self.runtime.memory.create(
+            "episodic", "Редкое событие, найденное только семантически", "test:semantic",
+        )
+
+        class LoadedEmbeddingProvider:
+            is_loaded = True
+
+        class SemanticHit:
+            def __init__(self, item, score):
+                self.memory = item
+                self.score = score
+
+        self.runtime.semantic_memory.provider = LoadedEmbeddingProvider()
+        self.runtime.semantic_memory.search = lambda query, limit, update_index: [
+            SemanticHit(memory, 0.93)
+        ]
+
+        snapshot = CognitiveContextBuilder(self.runtime).build(
+            "совершенно другой запрос без совпадающих слов"
+        )
+        evidence = snapshot.to_dict()["retrieved_memories"]
+        self.assertEqual(len(evidence), 1)
+        self.assertEqual(evidence[0]["memory_id"], memory.memory_id)
+        self.assertEqual(evidence[0]["retrieval_methods"], ["semantic"])
+        self.assertAlmostEqual(evidence[0]["semantic_score"], 0.93)
+        self.assertEqual(
+            snapshot.to_dict()["system_state"]["retrieval_diagnostics"]["semantic"],
+            "completed",
+        )
+
+    def test_semantic_retrieval_failure_keeps_lexical_chat_available(self):
+        memory = self.runtime.memory.create(
+            "semantic", "Точный лексический факт для резервного поиска", "test:lexical",
+        )
+
+        class LoadedEmbeddingProvider:
+            is_loaded = True
+
+        self.runtime.semantic_memory.provider = LoadedEmbeddingProvider()
+
+        def fail_search(*args, **kwargs):
+            raise RuntimeError("index unavailable")
+
+        self.runtime.semantic_memory.search = fail_search
+        snapshot = CognitiveContextBuilder(self.runtime).build("лексический факт")
+        evidence = snapshot.to_dict()["retrieved_memories"]
+        self.assertTrue(any(item["memory_id"] == memory.memory_id for item in evidence))
+        self.assertTrue(
+            snapshot.to_dict()["system_state"]["retrieval_diagnostics"]["semantic"].startswith(
+                "unavailable: RuntimeError"
+            )
+        )
+
     def test_disabled_provider_does_not_leak_prepared_request(self):
         provider = OllamaProvider(OllamaConfig(model="chronicle:latest"))
         service = LLMService(
