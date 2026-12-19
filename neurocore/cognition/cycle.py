@@ -196,7 +196,6 @@ class CognitiveCycleService:
                 self._stream_text = (self._stream_text + fragment)[:self.max_output_chars]
                 if self._active_ttft_ms is None and first_token_ms is not None:
                     self._active_ttft_ms = first_token_ms
-                self._condition.notify_all()
 
         try:
             if context_id is None:
@@ -342,6 +341,7 @@ class CognitiveCycleService:
             self._paused = False
             self._session_started = time.monotonic()
             self._session_cycles = 0
+            self._consecutive_failures = 0
             self._state = "running"
             self._scheduler_thread = threading.Thread(
                 target=self._run_loop,
