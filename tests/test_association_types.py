@@ -153,6 +153,7 @@ class TypedAssociationTests(unittest.TestCase):
             link_id = old_runtime.store._connection.execute(
                 "SELECT link_id FROM memory_links"
             ).fetchone()[0]
+            old_runtime.store._connection.commit()
             old_runtime.close()
         self.runtime = NeuroCore(legacy_dir)
         with self.assertRaises(ValueError):
