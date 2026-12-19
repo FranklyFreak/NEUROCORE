@@ -2,6 +2,7 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+import sqlite3
 
 from neurocore.core.runtime import NeuroCore
 
@@ -137,13 +138,122 @@ class WorkingMemoryTests(unittest.TestCase):
         self.runtime.close()
         self.temp_dir.cleanup()
 
-    def test_context_is_persisted_and_capacity_is_enforced(self) -> None:
-        first = self.runtime.working_memory.add_text(self.context.context_id, "Первый элемент", "test:user")
-        second = self.runtime.working_memory.add_text(self.context.context_id, "Второй элемент", "test:user")
+    def test_context_capacity_evicts_only_a_strictly_less_salient_item(self) -> None:
+        first = self.runtime.working_memory.add_text(
+            self.context.context_id, "Первый элемент", "test:user", priority=0.2,
+        )
+        second = self.runtime.working_memory.add_text(
+            self.context.context_id, "Второй элемент", "test:user", priority=0.9,
+        )
+        incoming = self.runtime.working_memory.add_text(
+            self.context.context_id, "Третий элемент", "test:user", priority=0.8,
+            operation_id="capacity-op-3",
+        )
         self.assertEqual(len(self.runtime.working_memory.list_items(self.context.context_id, "active")), 2)
-        with self.assertRaisesRegex(ValueError, "Рабочая память заполнена"):
-            self.runtime.working_memory.add_text(self.context.context_id, "Третий элемент", "test:user")
+        evicted = self.runtime.working_memory.get_item(first.item_id)
+        self.assertEqual(evicted.status, "evicted")
+        self.assertEqual(evicted.content, "Первый элемент")
+        self.assertEqual(incoming.status, "active")
+        self.assertEqual(self.runtime.working_memory.get_item(second.item_id).status, "active")
+        audit = self.runtime.working_memory.add_operations(self.context.context_id)
+        self.assertEqual(audit[0]["decision"], "capacity_eviction")
+        self.assertEqual(audit[0]["evicted_item_id"], first.item_id)
+        with self.assertRaisesRegex(ValueError, "не значимее"):
+            self.runtime.working_memory.add_text(
+                self.context.context_id, "Слабый входящий элемент", "test:user", priority=0.1,
+            )
+        self.assertEqual(len(self.runtime.working_memory.list_items(self.context.context_id, "active")), 2)
+        self.assertEqual(self.runtime.working_memory.get_item(incoming.item_id).status, "active")
         self.assertNotEqual(first.item_id, second.item_id)
+
+    def test_manual_focus_is_protected_from_capacity_eviction(self) -> None:
+        context = self.runtime.working_memory.create_context("Защищённый", "test", capacity=1)
+        focused = self.runtime.working_memory.add_text(context.context_id, "Ручной фокус", "test")
+        self.runtime.working_memory.focus(focused.item_id)
+        with self.assertRaisesRegex(ValueError, "нет допустимого элемента"):
+            self.runtime.working_memory.add_text(context.context_id, "Новый", "test", priority=1.0)
+        self.assertEqual(self.runtime.working_memory.get_item(focused.item_id).focus_source, "manual")
+        self.assertEqual(self.runtime.working_memory.get_item(focused.item_id).status, "active")
+
+    def test_legacy_focus_is_also_protected_from_eviction(self) -> None:
+        context = self.runtime.working_memory.create_context("Legacy защищённый", "test", capacity=1)
+        focused = self.runtime.working_memory.add_text(context.context_id, "Legacy", "test")
+        self.runtime.store._connection.execute(
+            "UPDATE working_items SET focused=1,focus_source='legacy' WHERE item_id=?",
+            (focused.item_id,),
+        )
+        self.runtime.store._connection.commit()
+        with self.assertRaisesRegex(ValueError, "нет допустимого элемента"):
+            self.runtime.working_memory.add_text(context.context_id, "Новый", "test", priority=1.0)
+        self.assertEqual(self.runtime.working_memory.get_item(focused.item_id).focus_source, "legacy")
+
+    def test_add_operation_is_idempotent_and_payload_conflicts_are_rejected(self) -> None:
+        first = self.runtime.working_memory.add_text(
+            self.context.context_id, "Идемпотентная запись", "test:user", operation_id="stable-op",
+        )
+        replay = self.runtime.working_memory.add_text(
+            self.context.context_id, "Идемпотентная запись", "test:user", operation_id="stable-op",
+        )
+        self.assertEqual(replay.item_id, first.item_id)
+        self.assertEqual(
+            self.runtime.store._connection.execute(
+                "SELECT COUNT(*) FROM working_item_add_audit WHERE operation_id='stable-op'"
+            ).fetchone()[0],
+            1,
+        )
+        self.assertEqual(
+            sum(1 for event in self.runtime.store.recent_events(100)
+                if event["event_type"] == "working_memory.item_added"
+                and event["data"].get("operation_id") == "stable-op"),
+            1,
+        )
+        with self.assertRaisesRegex(ValueError, "idempotency conflict"):
+            self.runtime.working_memory.add_text(
+                self.context.context_id, "Другой payload", "test:user", operation_id="stable-op",
+            )
+
+    def test_audit_failure_rolls_back_incoming_item_and_eviction(self) -> None:
+        context = self.runtime.working_memory.create_context("Атомарное вытеснение", "test", capacity=1)
+        existing = self.runtime.working_memory.add_text(
+            context.context_id, "Существующий", "test", priority=0.1,
+        )
+        self.runtime.store._connection.execute(
+            """CREATE TRIGGER test_fail_add_audit BEFORE INSERT ON working_item_add_audit
+               BEGIN SELECT RAISE(ABORT, 'injected add audit failure'); END"""
+        )
+        self.runtime.store._connection.commit()
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "injected add audit failure"):
+            self.runtime.working_memory.add_text(
+                context.context_id, "Входящий", "test", priority=0.9, operation_id="rollback-op",
+            )
+        self.assertEqual(self.runtime.working_memory.get_item(existing.item_id).status, "active")
+        self.assertEqual(
+            len(self.runtime.working_memory.list_items(context.context_id, "active")), 1,
+        )
+        self.assertEqual(
+            self.runtime.store._connection.execute(
+                "SELECT COUNT(*) FROM working_item_add_audit WHERE operation_id='rollback-op'"
+            ).fetchone()[0],
+            0,
+        )
+
+    def test_evicted_memory_reference_retains_original_memory_and_is_terminal(self) -> None:
+        context = self.runtime.working_memory.create_context("Ссылка", "test", capacity=1)
+        memory = self.runtime.memory.create("episodic", "Сохраняемое воспоминание", "test:memory")
+        reference = self.runtime.working_memory.add_memory_reference(
+            context.context_id, memory.memory_id, priority=0.1,
+        )
+        self.runtime.working_memory.add_text(context.context_id, "Более важное", "test", priority=0.9)
+        evicted = self.runtime.working_memory.get_item(reference.item_id)
+        self.assertEqual(evicted.status, "evicted")
+        self.assertEqual(evicted.memory_id, memory.memory_id)
+        self.assertEqual(evicted.content, memory.content)
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "terminal"):
+            self.runtime.store._connection.execute(
+                "UPDATE working_items SET status='active' WHERE item_id=?", (reference.item_id,)
+            )
+        self.runtime.store._connection.rollback()
+        self.assertEqual(self.runtime.memory.get(memory.memory_id).content, memory.content)
 
     def test_focus_is_unique_within_context(self) -> None:
         first = self.runtime.working_memory.add_text(self.context.context_id, "Фокус A", "test")
