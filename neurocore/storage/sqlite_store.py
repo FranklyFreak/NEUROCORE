@@ -347,7 +347,7 @@ class SQLiteStore:
             version_row = backup.execute(
                 "SELECT value FROM metadata WHERE key='schema_version'"
             ).fetchone()
-            if version_row is None or int(version_row["value"]) != source_version:
+            if version_row is None or int(version_row[0]) != source_version:
                 raise RuntimeError(
                     f"Резервная копия имеет неожиданную версию схемы "
                     f"(ожидалась {source_version})"
