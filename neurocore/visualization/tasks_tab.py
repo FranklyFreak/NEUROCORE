@@ -202,7 +202,7 @@ class TasksTab(QWidget):
         self._refresh_contexts()
         self.attach_context_button.setEnabled(status not in {"completed", "cancelled"}
                                               and self.context_combo.count() > 0)
-        self._refresh_goals()
+        self._refresh_goals(task.goal_id)
         self.unassign_goal_button.setEnabled(task.goal_id is not None)
         selected_goal_id = self.goal_combo.currentData()
         selected_goal = next(
@@ -229,10 +229,10 @@ class TasksTab(QWidget):
                 self.context_combo.setCurrentIndex(index)
         self.context_combo.blockSignals(False)
 
-    def _refresh_goals(self) -> None:
+    def _refresh_goals(self, selected_goal_id: str | None = None) -> None:
         if not hasattr(self, "goal_combo"):
             return
-        current = self.goal_combo.currentData()
+        current = selected_goal_id
         self.goal_combo.blockSignals(True)
         self.goal_combo.clear()
         self.goal_combo.addItem("Выбери цель…", None)
