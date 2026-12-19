@@ -33,6 +33,18 @@ def _downgrade_route_table_to_v9(connection):
     )
 
 
+def _downgrade_memory_links_to_v10(connection):
+    connection.execute("DROP TRIGGER IF EXISTS trg_memory_links_no_legacy_insert")
+    connection.execute("DROP TRIGGER IF EXISTS trg_memory_links_no_typed_to_legacy")
+    connection.execute("DROP INDEX IF EXISTS uq_memory_links_typed_directed")
+    connection.execute("DROP INDEX IF EXISTS uq_memory_links_typed_symmetric")
+    connection.execute("DROP INDEX IF EXISTS idx_memory_link_reclassification_audit_link")
+    connection.execute("DROP TABLE IF EXISTS memory_link_reclassification_audit")
+    columns = {row[1] for row in connection.execute("PRAGMA table_info(memory_links)")}
+    if "relation_kind" in columns:
+        connection.execute("ALTER TABLE memory_links DROP COLUMN relation_kind")
+
+
 class MigrationTests(unittest.TestCase):
     def _make_realistic_v7_database(self, data_dir):
         runtime = NeuroCore(data_dir)
@@ -51,6 +63,7 @@ class MigrationTests(unittest.TestCase):
             connection.execute("DROP TABLE tasks")
             connection.execute("DROP TABLE schema_migrations")
             _downgrade_route_table_to_v9(connection)
+            _downgrade_memory_links_to_v10(connection)
             connection.execute("UPDATE metadata SET value='7' WHERE key='schema_version'")
             connection.commit()
         finally:
@@ -152,7 +165,8 @@ class MigrationTests(unittest.TestCase):
             connection = sqlite3.connect(path)
             try:
                 _downgrade_route_table_to_v9(connection)
-                connection.execute("DELETE FROM schema_migrations WHERE version=10")
+                _downgrade_memory_links_to_v10(connection)
+                connection.execute("DELETE FROM schema_migrations WHERE version>=10")
                 connection.execute("UPDATE metadata SET value='9' WHERE key='schema_version'")
                 connection.commit()
             finally:
