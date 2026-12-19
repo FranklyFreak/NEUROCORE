@@ -54,6 +54,10 @@ class MigrationTests(unittest.TestCase):
         runtime.close()
 
         path = data_dir / "neurocore.sqlite3"
+        # The runtime's initial empty-database bootstrap already created its
+        # own schema-10 checkpoint; remove it from this deliberately downgraded fixture.
+        for backup in data_dir.glob("neurocore.sqlite3.pre-migration-*.bak"):
+            backup.unlink()
         connection = sqlite3.connect(path)
         try:
             connection.execute("PRAGMA foreign_keys=OFF")
