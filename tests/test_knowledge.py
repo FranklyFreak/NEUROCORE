@@ -8,6 +8,21 @@ from neurocore.core.runtime import NeuroCore
 from neurocore.knowledge_models import CONCEPT_RELATION_TYPES
 
 
+def _downgrade_association_usage_to_pre_b4(connection):
+    for trigger in (
+        "trg_association_usage_updates_summary",
+        "trg_association_usage_immutable_update",
+        "trg_association_usage_immutable_delete",
+    ):
+        connection.execute(f"DROP TRIGGER IF EXISTS {trigger}")
+    connection.execute("DROP INDEX IF EXISTS idx_association_usage_link")
+    connection.execute("DROP TABLE IF EXISTS association_usage_events")
+    columns = {row[1] for row in connection.execute("PRAGMA table_info(memory_links)")}
+    for column in ("last_confirmed_use_at", "confirmed_use_count"):
+        if column in columns:
+            connection.execute(f"ALTER TABLE memory_links DROP COLUMN {column}")
+
+
 def _downgrade_eviction_to_pre_b3(connection):
     for trigger in (
         "trg_working_items_eviction_insert", "trg_working_items_eviction_terminal",
@@ -127,6 +142,7 @@ def _downgrade_eviction_to_pre_b3(connection):
 
 
 def _downgrade_attention_to_pre_b2(connection):
+    _downgrade_association_usage_to_pre_b4(connection)
     _downgrade_eviction_to_pre_b3(connection)
     for trigger in (
         "trg_working_items_focus_source_insert",
