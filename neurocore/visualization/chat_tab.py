@@ -57,6 +57,7 @@ class ChronicleChatTab(QWidget):
         self.pool = QThreadPool(self)
         self._worker: QRunnable | None = None
         self._busy = False
+        self._active_kind: str | None = None
         self._stream_started = False
         self._build_ui()
         self._render_history()
@@ -123,6 +124,7 @@ class ChronicleChatTab(QWidget):
         self.transcript.appendPlainText(f"Ты:\n{user_text}\n\nХроника:")
         self._stream_started = True
         self._busy = True
+        self._active_kind = "chat"
         self.status.setText("Хроника отвечает…")
         self.send_button.setEnabled(False)
         self.propose_button.setEnabled(False)
@@ -156,6 +158,7 @@ class ChronicleChatTab(QWidget):
         )
         intent = (f"Контекст последнего диалога:\n{dialogue}\n\nНовая просьба пользователя:\n{request}")[-12000:]
         self._busy = True
+        self._active_kind = "proposal"
         self.status.setText("Хроника формирует предложение. Никакие изменения пока не выполняются…")
         self.send_button.setEnabled(False)
         self.propose_button.setEnabled(False)
@@ -171,6 +174,7 @@ class ChronicleChatTab(QWidget):
     def _on_proposal_ready(self, proposal: object) -> None:
         self._worker = None
         self._busy = False
+        self._active_kind = None
         self._update_controls()
         import json
         details = (
@@ -211,6 +215,7 @@ class ChronicleChatTab(QWidget):
     def _on_finished(self, message: object) -> None:
         self._worker = None
         self._busy = False
+        self._active_kind = None
         self._render_history()
         self.status.setText("Ответ получен. Диалог не изменяет когнитивную память и состояние системы.")
         self._update_controls()
@@ -218,6 +223,7 @@ class ChronicleChatTab(QWidget):
     def _on_failed(self, error: str) -> None:
         self._worker = None
         self._busy = False
+        self._active_kind = None
         self.status.setText(f"Ошибка запроса: {error}")
         self.transcript.appendPlainText(f"\n[Запрос не завершён: {error}]")
         self._update_controls()
@@ -232,7 +238,10 @@ class ChronicleChatTab(QWidget):
         if not self._busy:
             return
         self.status.setText("Запрошена остановка ответа Хроники…")
-        self.runtime.conversation.cancel()
+        if self._active_kind == "proposal":
+            self.runtime.agent.cancel()
+        else:
+            self.runtime.conversation.cancel()
 
     def clear_dialog(self) -> None:
         if self._busy:
@@ -262,7 +271,10 @@ class ChronicleChatTab(QWidget):
 
     def shutdown(self) -> bool:
         if self._busy:
-            self.runtime.conversation.cancel()
+            if self._active_kind == "proposal":
+                self.runtime.agent.cancel()
+            else:
+                self.runtime.conversation.cancel()
         timeout_ms = 310000
         if not self.pool.waitForDone(timeout_ms):
             return False
