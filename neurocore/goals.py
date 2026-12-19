@@ -80,10 +80,10 @@ class GoalService:
                    limit: int = 100) -> list[Goal]:
         if status is not None and status not in self.STATUSES:
             raise ValueError("Недопустимый статус цели")
-        goals = self.store.list_goals(status, limit)
-        if parent_goal_id is not None:
-            goals = [goal for goal in goals if goal["parent_goal_id"] == parent_goal_id]
-        return [Goal(**row) for row in goals]
+        return [
+            Goal(**row)
+            for row in self.store.list_goals(status, limit, parent_goal_id)
+        ]
 
     def children(self, goal_id: str) -> list[Goal]:
         return [Goal(**row) for row in self.store.goal_children(goal_id)]
