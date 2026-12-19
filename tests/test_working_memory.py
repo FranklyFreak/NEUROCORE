@@ -169,6 +169,46 @@ class WorkingMemoryTests(unittest.TestCase):
         self.assertEqual(self.runtime.working_memory.get_item(incoming.item_id).status, "active")
         self.assertNotEqual(first.item_id, second.item_id)
 
+    def test_automatic_focus_can_be_evicted_and_attention_moves_to_incoming_item(self) -> None:
+        context = self.runtime.working_memory.create_context("Автофокус", "test", capacity=1)
+        first = self.runtime.working_memory.add_text(
+            context.context_id, "Старый автоматический фокус", "test", priority=0.1,
+        )
+        self.runtime.working_memory.select_current_context(context.context_id, "user:test")
+        self.assertEqual(self.runtime.working_memory.get_item(first.item_id).focus_source, "automatic")
+        incoming = self.runtime.working_memory.add_text(
+            context.context_id, "Новый важный элемент", "test", priority=0.9,
+        )
+        self.assertEqual(self.runtime.working_memory.get_item(first.item_id).status, "evicted")
+        self.assertEqual(self.runtime.working_memory.get_item(incoming.item_id).focus_source, "automatic")
+
+    def test_victim_update_failure_rolls_back_insert_and_audit(self) -> None:
+        context = self.runtime.working_memory.create_context("Сбой обновления victim", "test", capacity=1)
+        existing = self.runtime.working_memory.add_text(
+            context.context_id, "Неизменяемый victim", "test", priority=0.1,
+        )
+        self.runtime.store._connection.execute(
+            """CREATE TRIGGER test_fail_victim_eviction BEFORE UPDATE OF status ON working_items
+               WHEN OLD.item_id=? AND NEW.status='evicted'
+               BEGIN SELECT RAISE(ABORT, 'injected victim update failure'); END""".replace("OLD.item_id=?", "OLD.item_id='" + existing.item_id + "'")
+        )
+        self.runtime.store._connection.commit()
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "injected victim update failure"):
+            self.runtime.working_memory.add_text(
+                context.context_id, "Не должен сохраниться", "test",
+                priority=0.9, operation_id="victim-update-failure",
+            )
+        self.assertEqual(self.runtime.working_memory.get_item(existing.item_id).status, "active")
+        self.assertEqual(
+            len(self.runtime.working_memory.list_items(context.context_id, "active")), 1,
+        )
+        self.assertEqual(
+            self.runtime.store._connection.execute(
+                "SELECT COUNT(*) FROM working_item_add_audit WHERE operation_id='victim-update-failure'"
+            ).fetchone()[0],
+            0,
+        )
+
     def test_manual_focus_is_protected_from_capacity_eviction(self) -> None:
         context = self.runtime.working_memory.create_context("Защищённый", "test", capacity=1)
         focused = self.runtime.working_memory.add_text(context.context_id, "Ручной фокус", "test")
