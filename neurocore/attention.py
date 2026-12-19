@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 import json
 from typing import Any
 from uuid import uuid4
@@ -112,7 +112,7 @@ class AttentionService:
             return None
         evaluation = self.evaluate(current.context_id)
         decision_source = "explicit_recompute" if reason == "explicit_recompute" else "state_change"
-        occurred_at = datetime.now().astimezone().isoformat()
+        occurred_at = datetime.now(timezone.utc).isoformat()
         result = self.store.apply_attention_decision(
             str(uuid4()), current.context_id, evaluation.selected_item_id,
             decision_source, evaluation.reason,
