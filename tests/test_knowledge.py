@@ -161,7 +161,7 @@ class KnowledgeTests(unittest.TestCase):
         self.assertEqual(len(self.runtime.memory.links(first.memory_id)), 1)
         self.assertEqual(self.runtime.store._connection.execute(
             "SELECT value FROM metadata WHERE key='schema_version'"
-        ).fetchone()[0], "10")
+        ).fetchone()[0], "11")
         self.assertIsNotNone(self.runtime.store._connection.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='memory_embeddings'"
         ).fetchone())
