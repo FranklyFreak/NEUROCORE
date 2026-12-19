@@ -130,6 +130,17 @@ class OllamaProviderTests(unittest.TestCase):
         with self.assertRaisesRegex(ProviderResponseError, "size limit"):
             provider.generate(LLMRequest("hello", "system"))
 
+    def test_request_timeout_is_reported_as_provider_unavailable(self):
+        provider = OllamaProvider(OllamaConfig(
+            endpoint=self.endpoint, model="chronicle:latest", enabled=True,
+            timeout_seconds=0.05,
+        ))
+        OllamaTestHandler.mode = "delay"
+        with self.assertRaises(Exception) as caught:
+            provider.generate(LLMRequest("hello", "system"))
+        from neurocore.llm.ollama import ProviderUnavailableError
+        self.assertIsInstance(caught.exception, ProviderUnavailableError)
+
     def test_cancellation_discards_in_flight_response(self):
         provider = self._provider()
         OllamaTestHandler.mode = "delay"
