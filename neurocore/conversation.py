@@ -89,6 +89,8 @@ class ConversationService:
         user_text = text.strip()
         if not user_text:
             raise ValueError("Сообщение не должно быть пустым")
+        if not self.runtime.chronicle_connected:
+            raise RuntimeError("Chronicle provider is not connected")
         if len(user_text) > self.max_message_chars:
             raise ValueError("Сообщение превышает допустимую длину")
         request_id = str(uuid4())
