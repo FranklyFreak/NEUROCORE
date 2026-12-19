@@ -774,7 +774,7 @@ class SQLiteStore:
                         row["link_id"], row["source_id"], row["target_id"], row["relation_type"],
                         row["rationale"], row["created_at"], row["source"], row["strength"],
                         prior["new_relation_kind"],
-                    )
+                    ), False
 
                 row = self._connection.execute(
                     "SELECT * FROM memory_links WHERE link_id=?", (link_id,)
@@ -820,7 +820,7 @@ class SQLiteStore:
             updated["link_id"], updated["source_id"], updated["target_id"], updated["relation_type"],
             updated["rationale"], updated["created_at"], updated["source"], updated["strength"],
             updated["relation_kind"],
-        )
+        ), True
 
     def memory_link_reclassification_audit(self, link_id: str) -> list[dict[str, Any]]:
         with self._lock:
