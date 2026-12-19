@@ -157,7 +157,8 @@ class CognitiveCycleTab(QWidget):
             self.refresh()
 
     def _on_worker_failed(self, worker_id: int, message: str) -> None:
-        self._workers.pop(worker_id, None)
+        entry = self._workers.pop(worker_id, None)
+        _worker = entry[0] if entry is not None else None
         self._busy = False
         self._show_connection_error(message)
         self.refresh()
@@ -337,12 +338,13 @@ class CognitiveCycleTab(QWidget):
                     line += f" · {str(detail)[:180]}"
                 self.history_list.addItem(QListWidgetItem(line))
 
-    def shutdown(self) -> None:
+    def shutdown(self) -> bool:
         self.timer.stop()
         self.runtime.cognitive_cycle.request_stop()
         timeout_ms = int((self.runtime.cognitive_cycle.stop_timeout_seconds + 5) * 1000)
         if not self.pool.waitForDone(timeout_ms):
-            # The main window must ignore close while a worker still owns the Runtime.
+            # Keep polling and the window alive while a worker still owns the Runtime.
+            self.timer.start(1000)
             return False
         self._workers.clear()
         return True
