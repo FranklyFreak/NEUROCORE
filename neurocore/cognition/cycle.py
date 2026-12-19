@@ -188,13 +188,13 @@ class CognitiveCycleService:
             self._stream_text = ""
             self._active_ttft_ms = None
 
-        def on_delta(fragment: str) -> None:
+        def on_delta(fragment: str, first_token_ms: int | None = None) -> None:
             with self._condition:
                 if self._stop_requested:
                     return
                 self._stream_text = (self._stream_text + fragment)[-self.max_output_chars:]
-                if self._active_ttft_ms is None:
-                    self._active_ttft_ms = max(0, int((time.monotonic() - started) * 1000))
+                if self._active_ttft_ms is None and first_token_ms is not None:
+                    self._active_ttft_ms = first_token_ms
                 self._condition.notify_all()
 
         try:
