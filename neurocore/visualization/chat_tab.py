@@ -61,6 +61,7 @@ class ChronicleChatTab(QWidget):
         self._stream_started = False
         self._build_ui()
         self._render_history()
+        self._update_controls()
 
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
