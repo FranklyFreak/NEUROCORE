@@ -157,10 +157,24 @@ class OllamaProviderTests(unittest.TestCase):
         self.assertEqual(response.text, "Локальный ответ")
         self.assertEqual(response.model, "chronicle:latest")
         body = OllamaTestHandler.last_request
-        self.assertEqual(set(body), {"model", "messages", "stream", "options"})
+        self.assertEqual(set(body), {"model", "messages", "stream", "think", "options"})
+        self.assertIs(body["think"], False)
         self.assertTrue(body["stream"])
         self.assertNotIn("tools", body)
         self.assertIn("real-item", body["messages"][0]["content"])
+
+    def test_thinking_mode_is_sent_as_top_level_chat_parameter(self):
+        provider = self._provider(think=True)
+        provider.generate(LLMRequest("hello", "system"))
+        body = OllamaTestHandler.last_request
+        self.assertIs(body["think"], True)
+        self.assertNotIn("think", body["options"])
+
+    def test_think_level_accepts_model_defined_string_and_none(self):
+        self.assertEqual(self._provider(think="low").config.think, "low")
+        self.assertIs(self._provider(think=None).config.think, None)
+        with self.assertRaisesRegex(ValueError, "think level"):
+            self._provider(think=" ")
 
     def test_streaming_emits_real_fragments_and_reports_ttft(self):
         provider = self._provider()
