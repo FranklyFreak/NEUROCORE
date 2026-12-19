@@ -11,7 +11,7 @@ from urllib.error import URLError
 from neurocore.llm.contracts import LLMRequest
 from neurocore.llm.ollama import (
     LLMRequestCancelled, OllamaConfig, OllamaProvider, ProviderDisabledError,
-    ProviderResponseError,
+    ProviderResponseError, ProviderUnavailableError,
 )
 
 
@@ -136,10 +136,8 @@ class OllamaProviderTests(unittest.TestCase):
             timeout_seconds=0.05,
         ))
         OllamaTestHandler.mode = "delay"
-        with self.assertRaises(Exception) as caught:
+        with self.assertRaises(ProviderUnavailableError):
             provider.generate(LLMRequest("hello", "system"))
-        from neurocore.llm.ollama import ProviderUnavailableError
-        self.assertIsInstance(caught.exception, ProviderUnavailableError)
 
     def test_cancellation_discards_in_flight_response(self):
         provider = self._provider()
