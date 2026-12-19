@@ -37,7 +37,7 @@ class AgentController:
         "goal.create", "goal.update", "goal.transition",
         "task.create", "task.transition", "task.assign_goal", "task.unassign_goal",
         "task.attach_context", "task.detach_context",
-        "working_memory.add_text", "working_memory.add_memory_reference",
+        "working_memory.create_context", "working_memory.add_text", "working_memory.add_memory_reference",
         "working_memory.select_context", "working_memory.set_priority",
         "working_memory.set_context_status", "working_memory.clear_focus",
         "working_memory.remove_item", "working_memory.route_item",
@@ -68,6 +68,7 @@ class AgentController:
         "task.unassign_goal": {"task_id": "UUID"},
         "task.attach_context": {"task_id": "UUID", "context_id": "UUID"},
         "task.detach_context": {"context_id": "UUID"},
+        "working_memory.create_context": {"name": "string", "capacity": "1..100?"},
         "working_memory.add_text": {"context_id": "UUID", "content": "string", "priority": "0..1?"},
         "working_memory.add_memory_reference": {"context_id": "UUID", "memory_id": "UUID", "priority": "0..1?"},
         "working_memory.select_context": {"context_id": "UUID"},
@@ -100,6 +101,7 @@ class AgentController:
         "task.unassign_goal": "Снимать цель с задачи",
         "task.attach_context": "Связывать задачу с рабочим контекстом",
         "task.detach_context": "Отвязывать рабочий контекст от задачи",
+        "working_memory.create_context": "Создавать рабочие контексты",
         "working_memory.add_text": "Добавлять записи в рабочую память",
         "working_memory.add_memory_reference": "Добавлять ссылки на воспоминания",
         "working_memory.select_context": "Переключать рабочий контекст",
@@ -326,6 +328,7 @@ class AgentController:
             "task.unassign_goal": ({"task_id"}, {"task_id"}),
             "task.attach_context": ({"task_id", "context_id"}, {"task_id", "context_id"}),
             "task.detach_context": ({"context_id"}, {"context_id"}),
+            "working_memory.create_context": ({"name", "capacity"}, {"name"}),
             "working_memory.add_text": ({"context_id", "content", "priority"}, {"context_id", "content"}),
             "working_memory.add_memory_reference": ({"context_id", "memory_id", "priority"}, {"context_id", "memory_id"}),
             "working_memory.select_context": ({"context_id"}, {"context_id"}),
@@ -358,7 +361,7 @@ class AgentController:
         self._only_keys(args, allowed, required)
 
         string_fields = {
-            "title", "description", "desired_outcome", "content", "canonical_name",
+            "title", "description", "desired_outcome", "content", "canonical_name", "name",
             "context_id", "parent_goal_id", "goal_id", "task_id", "item_id", "memory_id",
             "memory_type", "source_id", "target_id", "relation_kind", "expected_relation_kind",
             "link_id", "concept_id", "alias", "relation_type", "source_concept_id",
@@ -373,6 +376,11 @@ class AgentController:
                     raise AgentPolicyError(f"Invalid string argument: {key}")
                 if isinstance(value, str) and len(value) > (256 if key.endswith("_id") else 8000):
                     raise AgentPolicyError(f"String argument is too long: {key}")
+
+        if "capacity" in args:
+            capacity = args["capacity"]
+            if isinstance(capacity, bool) or not isinstance(capacity, int) or not 1 <= capacity <= 100:
+                raise AgentPolicyError("Working-context capacity must be an integer between 1 and 100")
 
         numeric_ranges = {"priority": (0.0, 1.0), "strength": (0.0, 1.0)}
         for key, (minimum, maximum) in numeric_ranges.items():
@@ -536,6 +544,10 @@ class AgentController:
                 result = self.runtime.tasks.attach_context(args["task_id"], args["context_id"])
             elif proposal.action_type == "task.detach_context":
                 result = self.runtime.tasks.detach_context(args["context_id"])
+            elif proposal.action_type == "working_memory.create_context":
+                result = self.runtime.working_memory.create_context(
+                    args["name"], self.SOURCE, int(args.get("capacity", 12)),
+                )
             elif proposal.action_type == "working_memory.add_memory_reference":
                 context = self.runtime.working_memory.get_context(args["context_id"])
                 if context.status != "active":
