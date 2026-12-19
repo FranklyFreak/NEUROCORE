@@ -478,7 +478,7 @@ class WorkingMemoryTests(unittest.TestCase):
         self.assertEqual(self.runtime.memory.get(memory.memory_id).content, "Существующая долговременная запись")
         self.assertEqual(self.runtime.store._connection.execute(
             "SELECT value FROM metadata WHERE key='schema_version'"
-        ).fetchone()[0], "14")
+        ).fetchone()[0], "15")
         self.assertEqual(self.runtime.working_memory.list_contexts(), [])
 
 
