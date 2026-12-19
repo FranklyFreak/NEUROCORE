@@ -23,6 +23,7 @@ from neurocore.llm.context import CognitiveContextBuilder
 from neurocore.llm.service import LLMService
 from neurocore.cognition.cycle import CognitiveCycleService
 from neurocore.conversation import ConversationService
+from neurocore.agent import AgentController
 
 
 class NeuroCore:
@@ -132,6 +133,11 @@ class NeuroCore:
             dependencies=("llm.llm_service", "llm.cognitive_context_builder", "core.event_bus"),
         ),
         ComponentDescriptor(
+            component_id="agent.controller", name="Agent Controller", area="Agent Interaction",
+            component_type="service", description="Validates Chronicle action proposals and dispatches explicitly approved allowlisted actions through Runtime services.",
+            dependencies=("conversation.service", "llm.llm_service", "core.event_bus"),
+        ),
+        ComponentDescriptor(
             component_id="cognition.cycle_service", name="Cognitive Cycle Service", area="Cognition",
             component_type="service", description="Runs bounded explicit reflection cycles; scheduler is stopped until explicit start.",
             dependencies=("llm.llm_service", "core.event_bus"),
@@ -190,6 +196,17 @@ class NeuroCore:
             ),
         )
         self.conversation = ConversationService(self.conversation_llm, self)
+        self.agent_llm = LLMService(
+            self.chronicle_provider, self.cognitive_context,
+            system_prompt=(
+                "Ты — модуль планирования действий Хроники NEUROCORE. Ты не имеешь инструментов и не можешь выполнять действия. "
+                "Твоя единственная задача — предложить одно строго структурированное действие по запросу пользователя. "
+                "Не выдумывай ID, данные, источники или факты. Используй только ID из предоставленного контекста. "
+                "Возвращай JSON согласно схеме в запросе, без Markdown и пояснений вне JSON."
+            ),
+            max_prompt_chars=20000,
+        )
+        self.agent = AgentController(self, self.agent_llm)
         self.chronicle_connected = False
         self._closed = False
         self._register_initial_components()
@@ -261,6 +278,7 @@ class NeuroCore:
         self.chronicle_provider = provider
         self.llm.provider = provider
         self.conversation_llm.provider = provider
+        self.agent_llm.provider = provider
         self.ollama_endpoint = config.endpoint
         self.allow_ollama_lan = config.allow_lan
         self.cognitive_cycle.stop_timeout_seconds = config.timeout_seconds + 10.0
@@ -286,6 +304,7 @@ class NeuroCore:
         ))
         self.llm.provider = self.chronicle_provider
         self.conversation_llm.provider = self.chronicle_provider
+        self.agent_llm.provider = self.chronicle_provider
         self.cognitive_cycle.stop_timeout_seconds = 310.0
         was_connected = self.chronicle_connected
         self.chronicle_connected = False
