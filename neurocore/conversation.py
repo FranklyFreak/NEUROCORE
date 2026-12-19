@@ -56,6 +56,8 @@ class ConversationService:
         self._active_request_id: str | None = None
         self._active_cancel: Event | None = None
         self._closed = False
+        self._idle = Event()
+        self._idle.set()
 
     @property
     def is_busy(self) -> bool:
@@ -100,6 +102,7 @@ class ConversationService:
                 raise ConversationBusyError("A Chronicle chat request is already active")
             self._active_request_id = request_id
             self._active_cancel = cancel_event
+            self._idle.clear()
             prior = list(self._messages)
         try:
             history_lines = []
@@ -158,6 +161,7 @@ class ConversationService:
                 if self._active_request_id == request_id:
                     self._active_request_id = None
                     self._active_cancel = None
+                    self._idle.set()
 
     def cancel(self) -> None:
         with self._lock:
@@ -168,7 +172,8 @@ class ConversationService:
         if request_id is not None:
             self.llm.cancel(request_id)
 
-    def close(self) -> None:
-        self.cancel()
+    def close(self, timeout: float = 310.0) -> bool:
         with self._lock:
             self._closed = True
+        self.cancel()
+        return self._idle.wait(max(0.0, timeout))
