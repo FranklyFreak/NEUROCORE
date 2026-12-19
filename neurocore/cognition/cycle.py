@@ -152,6 +152,9 @@ class CognitiveCycleService:
         )
 
     def run_once(self) -> CycleResult:
+        conversation = getattr(self.runtime, "conversation", None)
+        if conversation is not None and conversation.is_busy:
+            raise CycleBusyError("Finish or cancel the Chronicle chat request before running a cognitive cycle")
         with self._condition:
             if self._closed:
                 raise CognitiveCycleError("Cognitive cycle service is closed")
@@ -346,6 +349,9 @@ class CognitiveCycleService:
                 self._condition.notify_all()
 
     def start(self) -> None:
+        conversation = getattr(self.runtime, "conversation", None)
+        if conversation is not None and conversation.is_busy:
+            raise CycleBusyError("Finish or cancel the Chronicle chat request before starting the scheduler")
         config = getattr(self.llm_service.provider, "config", None)
         if config is not None and not config.enabled:
             raise CognitiveCycleError("Chronicle provider is disabled")
