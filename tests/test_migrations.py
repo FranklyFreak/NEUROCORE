@@ -278,9 +278,9 @@ class MigrationTests(unittest.TestCase):
                 self.assertEqual(store.get_working_item(item_id)["content"], "Старый рабочий элемент")
                 self.assertEqual(
                     store._connection.execute(
-                        "SELECT COUNT(*) FROM schema_migrations WHERE version IN (8,9,10,11,12,13,14)"
+                        "SELECT COUNT(*) FROM schema_migrations WHERE version IN (8,9,10,11,12,13,14,15)"
                     ).fetchone()[0],
-                    7,
+                    8,
                 )
                 self.assertIn("task_id", {
                     row[1] for row in store._connection.execute("PRAGMA table_info(working_contexts)")
@@ -309,7 +309,7 @@ class MigrationTests(unittest.TestCase):
                 backup.close()
 
             # Each sequential migration has its own verified pre-step checkpoint.
-            for version in (10, 11, 12, 13):
+            for version in (10, 11, 12, 13, 14):
                 step_backups = list(data_dir.glob(
                     f"neurocore.sqlite3.pre-migration-v{version}-*.bak"
                 ))
@@ -329,7 +329,7 @@ class MigrationTests(unittest.TestCase):
             reopened = SQLiteStore(path)
             reopened.close()
             self.assertEqual(
-                len(list(data_dir.glob("neurocore.sqlite3.pre-migration-*.bak"))), 5
+                len(list(data_dir.glob("neurocore.sqlite3.pre-migration-*.bak"))), 6
             )
 
     def test_failed_migration_rolls_back_schema_and_version(self):
@@ -804,7 +804,8 @@ class MigrationTests(unittest.TestCase):
         with TemporaryDirectory() as temp:
             data_dir = Path(temp)
             path, context_id, item_id = self._create_schema13_database_with_working_memory_history(data_dir)
-            store = SQLiteStore(path)
+            with patch.object(SQLiteStore, "SCHEMA_VERSION", 14):
+                store = SQLiteStore(path)
             try:
                 self.assertEqual(
                     store._connection.execute(
