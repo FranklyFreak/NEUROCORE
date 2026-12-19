@@ -7,7 +7,7 @@ from uuid import uuid4
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
-    QMessageBox, QPlainTextEdit, QPushButton, QSplitter, QTreeWidget,
+    QMessageBox, QInputDialog, QPlainTextEdit, QPushButton, QSplitter, QTreeWidget,
     QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
@@ -94,7 +94,6 @@ class GoalsTab(QWidget):
     def refresh(self, *_args) -> None:
         selected_id = self.selected_goal_id
         goals = self.runtime.goals.list_goals(limit=1000)
-        by_id = {goal.goal_id: goal for goal in goals}
         self.goal_tree.blockSignals(True)
         self.goal_tree.clear()
         items: dict[str, QTreeWidgetItem] = {}
@@ -197,9 +196,9 @@ class GoalsTab(QWidget):
         if not self.selected_goal_id:
             return
         goal = self.runtime.goals.get_goal(self.selected_goal_id)
-        rationale, accepted = QMessageBox.getText(
+        rationale, accepted = QInputDialog.getText(
             self, "Обоснование перехода", "Укажи причину изменения статуса:"
-        ) if hasattr(QMessageBox, "getText") else ("Изменение статуса из GUI", True)
+        )
         if not accepted:
             return
         rationale = rationale.strip()
