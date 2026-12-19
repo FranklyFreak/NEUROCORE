@@ -7,7 +7,6 @@ from uuid import UUID, uuid4
 from neurocore.core.events import EventBus, SystemEvent
 from neurocore.memory.models import MEMORY_TYPES, MemoryItem, MemoryLink
 from neurocore.storage.sqlite_store import SQLiteStore
-from neurocore.memory.errors import AssociationUsageIdempotencyConflictError
 
 
 _UNSET = object()
