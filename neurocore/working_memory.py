@@ -137,6 +137,7 @@ class WorkingMemoryService:
         self._emit(f"working_memory.context_{status}", "working_memory.service",
                    f"Working-memory context {status}", {"context_id": context_id})
         if selected is not None and selected.context_id == context_id and status != "active":
+            self.store.select_current_working_context(None)
             self._emit(
                 "working_memory.current_context_cleared", "working_memory.service",
                 "Current context cleared because its status changed",
