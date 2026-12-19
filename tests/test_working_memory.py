@@ -131,6 +131,20 @@ class WorkingMemoryTests(unittest.TestCase):
 
     def test_schema_six_database_gets_working_memory_tables_without_losing_memory(self) -> None:
         memory = self.runtime.memory.create("semantic", "Существующая долговременная запись", "test")
+        connection = self.runtime.store._connection
+        for trigger in (
+            "trg_goals_parent_immutable", "trg_goals_no_terminal_parent_insert",
+            "trg_goals_no_terminal_with_active_children", "trg_goals_terminal_is_final",
+            "trg_tasks_goal_nonterminal_insert", "trg_tasks_goal_nonterminal_update",
+        ):
+            connection.execute(f"DROP TRIGGER IF EXISTS {trigger}")
+        connection.execute("DROP INDEX IF EXISTS idx_tasks_goal_id")
+        connection.execute("DROP TABLE IF EXISTS goal_status_audit")
+        task_columns = {row[1] for row in connection.execute("PRAGMA table_info(tasks)")}
+        for column in ("goal_linked_at", "goal_link_source", "goal_id"):
+            if column in task_columns:
+                connection.execute(f"ALTER TABLE tasks DROP COLUMN {column}")
+        connection.execute("DROP TABLE IF EXISTS goals")
         self.runtime.store._connection.execute("DROP TRIGGER IF EXISTS trg_memory_links_no_legacy_insert")
         self.runtime.store._connection.execute("DROP TRIGGER IF EXISTS trg_memory_links_no_typed_to_legacy")
         self.runtime.store._connection.execute("DROP INDEX IF EXISTS uq_memory_links_typed_directed")
