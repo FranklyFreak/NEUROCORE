@@ -904,6 +904,118 @@ class MigrationTests(unittest.TestCase):
             finally:
                 check.close()
 
+    def _create_schema14_database_with_association(self, data_dir):
+        from unittest.mock import patch
+        with patch.object(SQLiteStore, "SCHEMA_VERSION", 14):
+            runtime = NeuroCore(data_dir)
+            first = runtime.memory.create("episodic", "B4 source memory", "test:migration")
+            second = runtime.memory.create("semantic", "B4 target memory", "test:migration")
+            link = runtime.memory.associate(
+                first.memory_id, second.memory_id, "related_to",
+                "Existing association before B4", "test:migration", strength=0.61,
+            )
+            runtime.close()
+        return data_dir / "neurocore.sqlite3", link.link_id
+
+    def test_schema14_to15_adds_zeroed_usage_summary_and_verified_checkpoint(self):
+        with TemporaryDirectory() as temp:
+            data_dir = Path(temp)
+            path, link_id = self._create_schema14_database_with_association(data_dir)
+            store = SQLiteStore(path)
+            try:
+                self.assertEqual(
+                    store._connection.execute(
+                        "SELECT value FROM metadata WHERE key='schema_version'"
+                    ).fetchone()[0],
+                    "15",
+                )
+                link = next(item for item in store.memory_links() if item.link_id == link_id)
+                self.assertEqual(link.confirmed_use_count, 0)
+                self.assertIsNone(link.last_confirmed_use_at)
+                self.assertEqual(link.strength, 0.61)
+                self.assertEqual(
+                    store._connection.execute(
+                        "SELECT COUNT(*) FROM association_usage_events"
+                    ).fetchone()[0],
+                    0,
+                )
+                self.assertEqual(store._connection.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+                self.assertEqual(store._connection.execute("PRAGMA foreign_key_check").fetchall(), [])
+            finally:
+                store.close()
+            backups = list(data_dir.glob("neurocore.sqlite3.pre-migration-v14-*.bak"))
+            self.assertEqual(len(backups), 1)
+            backup = sqlite3.connect(backups[0])
+            try:
+                self.assertEqual(backup.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+                self.assertEqual(backup.execute("PRAGMA foreign_key_check").fetchall(), [])
+                self.assertEqual(
+                    backup.execute("SELECT value FROM metadata WHERE key='schema_version'").fetchone()[0],
+                    "14",
+                )
+                self.assertNotIn(
+                    "confirmed_use_count",
+                    {row[1] for row in backup.execute("PRAGMA table_info(memory_links)")},
+                )
+            finally:
+                backup.close()
+
+    def test_schema14_to15_failure_rolls_back_usage_schema(self):
+        with TemporaryDirectory() as temp:
+            data_dir = Path(temp)
+            path, link_id = self._create_schema14_database_with_association(data_dir)
+            original = SQLiteStore._migrate_14_to_15
+
+            def fail_after_schema_change(store):
+                original(store)
+                raise RuntimeError("injected B4 migration failure")
+
+            with patch.object(SQLiteStore, "_migrate_14_to_15", fail_after_schema_change):
+                with self.assertRaisesRegex(RuntimeError, "injected B4 migration failure"):
+                    SQLiteStore(path)
+            check = sqlite3.connect(path)
+            try:
+                self.assertEqual(
+                    check.execute("SELECT value FROM metadata WHERE key='schema_version'").fetchone()[0],
+                    "14",
+                )
+                self.assertNotIn(
+                    "confirmed_use_count", {row[1] for row in check.execute("PRAGMA table_info(memory_links)")}
+                )
+                self.assertIsNone(check.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='association_usage_events'"
+                ).fetchone())
+                self.assertEqual(
+                    check.execute("SELECT strength FROM memory_links WHERE link_id=?", (link_id,)).fetchone()[0],
+                    0.61,
+                )
+                self.assertEqual(check.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+                self.assertEqual(check.execute("PRAGMA foreign_key_check").fetchall(), [])
+            finally:
+                check.close()
+
+    def test_schema14_to15_is_blocked_when_step_backup_fails(self):
+        with TemporaryDirectory() as temp:
+            data_dir = Path(temp)
+            path, _link_id = self._create_schema14_database_with_association(data_dir)
+            with patch.object(
+                SQLiteStore, "_create_migration_backup",
+                side_effect=RuntimeError("schema 14 backup verification failed"),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "schema 14 backup verification failed"):
+                    SQLiteStore(path)
+            check = sqlite3.connect(path)
+            try:
+                self.assertEqual(
+                    check.execute("SELECT value FROM metadata WHERE key='schema_version'").fetchone()[0],
+                    "14",
+                )
+                self.assertIsNone(check.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='association_usage_events'"
+                ).fetchone())
+            finally:
+                check.close()
+
     def test_database_from_newer_schema_is_rejected_without_modification(self):
         with TemporaryDirectory() as temp:
             path = Path(temp) / "neurocore.sqlite3"
