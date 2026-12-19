@@ -102,7 +102,7 @@ class ChronicleChatTab(QWidget):
         self.transcript.setPlaceholderText("Подключи Хронику на вкладке «Когнитивный цикл», затем начни диалог.")
         root.addWidget(self.transcript, 1)
         self.input = QPlainTextEdit()
-        self.input.setPlaceholderText("Сообщение Хронике… (Ctrl+Enter — отправить)")
+        self.input.setPlaceholderText("Сообщение Хронике…")
         self.input.setMaximumHeight(110)
         root.addWidget(self.input)
         controls = QHBoxLayout()
@@ -305,7 +305,7 @@ class ChronicleChatTab(QWidget):
             return
         answer = QMessageBox.question(
             self, "Очистить диалог",
-            "Удалить историю только этого диалога? Долговременная память и журнал событий останутся без изменений.",
+            "Удалить только историю диалога? Долговременная память и рабочее состояние сохранятся; в общем журнале останется запись об очистке.",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
