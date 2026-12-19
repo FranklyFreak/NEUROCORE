@@ -106,7 +106,7 @@ class CognitiveContextBuilderTests(unittest.TestCase):
             "tasks": self.runtime.store._connection.execute("SELECT COUNT(*) FROM tasks").fetchone()[0],
             "usage": self.runtime.store._connection.execute("SELECT COUNT(*) FROM association_usage_events").fetchone()[0],
         }
-        response = service.generate("Суммируй текущий контекст")
+        response = service.generate("контекста")
         after = {
             "memories": self.runtime.store._connection.execute("SELECT COUNT(*) FROM memories").fetchone()[0],
             "links": self.runtime.store._connection.execute("SELECT COUNT(*) FROM memory_links").fetchone()[0],
