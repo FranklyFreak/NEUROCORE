@@ -130,7 +130,11 @@ class CognitiveCycleService:
         with self._condition:
             if self._closed:
                 raise CognitiveCycleError("Cognitive cycle service is closed")
-            if self._state != "stopped" or self._in_flight:
+            scheduler_alive = (
+                self._scheduler_thread is not None
+                and self._scheduler_thread.is_alive()
+            )
+            if self._state != "stopped" or self._in_flight or scheduler_alive:
                 raise CycleBusyError("Stop the cognitive cycle before clearing its journal")
             return self.runtime.store.delete_cognitive_cycle_events()
 
