@@ -16,6 +16,7 @@ from neurocore.memory.semantic import SemanticMemoryService
 from neurocore.consolidation import ConsolidationService
 from neurocore.working_memory import WorkingMemoryService
 from neurocore.tasks import TaskService
+from neurocore.goals import GoalService
 
 
 class NeuroCore:
@@ -90,6 +91,11 @@ class NeuroCore:
             dependencies=("storage.sqlite_store", "core.event_bus"),
         ),
         ComponentDescriptor(
+            component_id="goals.goal_service", name="Goal Service", area="Goal Management",
+            component_type="service", description="Persists explicit goal hierarchies and audited lifecycle transitions; does not manage task execution.",
+            dependencies=("storage.sqlite_store", "core.event_bus"),
+        ),
+        ComponentDescriptor(
             component_id="working_memory.service", name="Working Memory Service", area="Working Memory",
             component_type="service", description="Maintains bounded task contexts, active focus, temporary items and explicit routing events.",
             dependencies=("storage.sqlite_store", "core.event_bus", "core.component_registry", "memory.memory_service"),
@@ -112,6 +118,7 @@ class NeuroCore:
         )
         self.consolidation = ConsolidationService(self.store, self.event_bus)
         self.tasks = TaskService(self.store, self.event_bus)
+        self.goals = GoalService(self.store, self.event_bus)
         self.working_memory = WorkingMemoryService(self.store, self.event_bus, self.memory, self.registry)
         self.event_bus.subscribe(self.store.save_event)
         self._register_initial_components()
