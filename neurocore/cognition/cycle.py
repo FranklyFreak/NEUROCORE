@@ -249,10 +249,15 @@ class CognitiveCycleService:
                     error="Could not persist cycle start event",
                 )
 
-            response = self.llm_service.generate(
-                self.DEFAULT_PROMPT, request_id=request_id, cancel_event=cancel_event,
-                on_delta=on_delta,
-            )
+            if not self.runtime.model_request_lock.acquire(blocking=False):
+                raise CycleBusyError("Another Chronicle model request is already active")
+            try:
+                response = self.llm_service.generate(
+                    self.DEFAULT_PROMPT, request_id=request_id, cancel_event=cancel_event,
+                    on_delta=on_delta,
+                )
+            finally:
+                self.runtime.model_request_lock.release()
             with self._condition:
                 cancelled = self._stop_requested
             if cancelled:
