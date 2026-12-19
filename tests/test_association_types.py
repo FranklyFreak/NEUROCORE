@@ -57,6 +57,15 @@ class TypedAssociationTests(unittest.TestCase):
                 self.assertEqual((reverse.source_id, reverse.target_id),
                                  (self.second.memory_id, self.first.memory_id))
 
+    def test_association_can_reference_archived_but_existing_memory(self):
+        self.runtime.memory.archive(self.first.memory_id)
+        link = self.runtime.memory.associate(
+            self.first.memory_id, self.second.memory_id, "supports",
+            "Архивная запись остаётся существующим источником", "test:user",
+        )
+        self.assertEqual(link.source_id, self.first.memory_id)
+        self.assertEqual(link.relation_kind, "supports")
+
     def test_new_api_rejects_legacy_and_unknown_values(self):
         for kind in ("legacy_custom", "mentions", "", None):
             with self.subTest(kind=kind):
