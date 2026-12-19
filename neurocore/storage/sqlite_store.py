@@ -1251,8 +1251,10 @@ class SQLiteStore:
                 if duplicate_id is not None:
                     raise AssociationDuplicateError(duplicate_id) from exc
                 raise
-        return MemoryLink(link_id, source_id, target_id, relation_kind, rationale,
-                          created_at, source, strength, relation_kind)
+        return MemoryLink(
+            link_id, source_id, target_id, relation_kind, rationale,
+            created_at, source, strength, relation_kind, 0, None,
+        )
 
     def reclassify_memory_link(
         self, link_id: str, relation_kind: str, expected_relation_kind: str,
@@ -1294,7 +1296,8 @@ class SQLiteStore:
                     return MemoryLink(
                         row["link_id"], row["source_id"], row["target_id"], row["relation_type"],
                         row["rationale"], row["created_at"], row["source"], row["strength"],
-                        prior["new_relation_kind"],
+                        prior["new_relation_kind"], row["confirmed_use_count"],
+                        row["last_confirmed_use_at"],
                     ), False
 
                 row = self._connection.execute(
@@ -1340,8 +1343,86 @@ class SQLiteStore:
         return MemoryLink(
             updated["link_id"], updated["source_id"], updated["target_id"], updated["relation_type"],
             updated["rationale"], updated["created_at"], updated["source"], updated["strength"],
-            updated["relation_kind"],
+            updated["relation_kind"], updated["confirmed_use_count"],
+            updated["last_confirmed_use_at"],
         ), True
+
+    def confirm_memory_link_usage(
+        self, link_id: str, action: str, actor: str, rationale: str,
+        operation_id: str, event_id: str, occurred_at: str,
+    ):
+        import json
+        from neurocore.memory.errors import AssociationUsageIdempotencyConflictError
+        from neurocore.memory.models import MemoryLink
+
+        payload = {
+            "link_id": link_id, "action": action,
+            "actor": actor, "rationale": rationale,
+        }
+        payload_json = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        with self._lock:
+            self._connection.execute("BEGIN IMMEDIATE")
+            try:
+                prior = self._connection.execute(
+                    "SELECT * FROM association_usage_events WHERE operation_id=?",
+                    (operation_id,),
+                ).fetchone()
+                if prior is not None:
+                    if prior["payload_json"] != payload_json:
+                        raise AssociationUsageIdempotencyConflictError(
+                            "operation_id уже использован с другим payload"
+                        )
+                    row = self._connection.execute(
+                        "SELECT * FROM memory_links WHERE link_id=?", (link_id,)
+                    ).fetchone()
+                    if row is None:
+                        raise KeyError(link_id)
+                    self._connection.commit()
+                    link = MemoryLink(
+                        row["link_id"], row["source_id"], row["target_id"], row["relation_type"],
+                        row["rationale"], row["created_at"], row["source"], row["strength"],
+                        row["relation_kind"], row["confirmed_use_count"], row["last_confirmed_use_at"],
+                    )
+                    return link, False, dict(prior)
+
+                row = self._connection.execute(
+                    "SELECT * FROM memory_links WHERE link_id=?", (link_id,)
+                ).fetchone()
+                if row is None:
+                    raise KeyError(link_id)
+                self._connection.execute(
+                    """INSERT INTO association_usage_events(
+                        event_id,operation_id,link_id,action,actor,rationale,payload_json,occurred_at
+                    ) VALUES(?,?,?,?,?,?,?,?)""",
+                    (event_id, operation_id, link_id, action, actor, rationale, payload_json, occurred_at),
+                )
+                updated = self._connection.execute(
+                    "SELECT * FROM memory_links WHERE link_id=?", (link_id,)
+                ).fetchone()
+                self._connection.commit()
+            except Exception:
+                self._connection.rollback()
+                raise
+        link = MemoryLink(
+            updated["link_id"], updated["source_id"], updated["target_id"], updated["relation_type"],
+            updated["rationale"], updated["created_at"], updated["source"], updated["strength"],
+            updated["relation_kind"], updated["confirmed_use_count"], updated["last_confirmed_use_at"],
+        )
+        return link, True, {
+            "event_id": event_id, "operation_id": operation_id, "link_id": link_id,
+            "action": action, "actor": actor, "rationale": rationale, "occurred_at": occurred_at,
+        }
+
+    def association_usage_events(self, link_id: str, limit: int = 100) -> list[dict[str, Any]]:
+        if not isinstance(limit, int) or limit < 1 or limit > 1000:
+            raise ValueError("Лимит должен быть целым числом от 1 до 1000")
+        with self._lock:
+            rows = self._connection.execute(
+                """SELECT * FROM association_usage_events
+                   WHERE link_id=? ORDER BY occurred_at DESC,event_id DESC LIMIT ?""",
+                (link_id, limit),
+            ).fetchall()
+        return [dict(row) for row in rows]
 
     def memory_link_reclassification_audit(self, link_id: str) -> list[dict[str, Any]]:
         with self._lock:
@@ -1364,7 +1445,8 @@ class SQLiteStore:
         return [MemoryLink(
             row["link_id"], row["source_id"], row["target_id"], row["relation_type"],
             row["rationale"], row["created_at"], row["source"], row["strength"],
-            row["relation_kind"],
+            row["relation_kind"], row["confirmed_use_count"],
+            row["last_confirmed_use_at"],
         ) for row in rows]
 
     @staticmethod
