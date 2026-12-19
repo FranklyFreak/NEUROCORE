@@ -28,15 +28,18 @@ class AttentionTab(QWidget):
         self.context_combo = QComboBox()
         self.select_button = QPushButton("Сделать текущим")
         self.clear_button = QPushButton("Снять текущий контекст")
+        self.clear_focus_button = QPushButton("Снять ручной/legacy фокус")
         self.recompute_button = QPushButton("Пересчитать внимание")
         self.select_button.clicked.connect(self._select_context)
         self.context_combo.currentIndexChanged.connect(self._update_controls)
         self.clear_button.clicked.connect(self._clear_context)
+        self.clear_focus_button.clicked.connect(self._clear_focus)
         self.recompute_button.clicked.connect(self._recompute)
         controls.addWidget(QLabel("Активный контекст:"))
         controls.addWidget(self.context_combo, 1)
         controls.addWidget(self.select_button)
         controls.addWidget(self.clear_button)
+        controls.addWidget(self.clear_focus_button)
         controls.addWidget(self.recompute_button)
         root.addLayout(controls)
 
@@ -129,6 +132,7 @@ class AttentionTab(QWidget):
         self.select_button.setEnabled(self.context_combo.currentData() is not None)
         current = self.runtime.working_memory.get_current_context()
         self.clear_button.setEnabled(current is not None)
+        self.clear_focus_button.setEnabled(current is not None)
         self.recompute_button.setEnabled(current is not None)
 
     def _show_candidate(self, current, previous=None) -> None:
@@ -159,6 +163,16 @@ class AttentionTab(QWidget):
     def _clear_context(self) -> None:
         try:
             self.runtime.working_memory.clear_current_context("user:desktop_gui")
+            self.refresh()
+        except Exception as exc:
+            QMessageBox.warning(self, "Внимание", str(exc))
+
+    def _clear_focus(self) -> None:
+        current = self.runtime.working_memory.get_current_context()
+        if current is None:
+            return
+        try:
+            self.runtime.working_memory.clear_focus(current.context_id, "user:desktop_gui")
             self.refresh()
         except Exception as exc:
             QMessageBox.warning(self, "Внимание", str(exc))
