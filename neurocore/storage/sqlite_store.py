@@ -806,6 +806,10 @@ class SQLiteStore:
             "CREATE INDEX idx_working_items_context ON working_items(context_id,status,position)"
         )
         self._connection.execute(
+            "CREATE UNIQUE INDEX uq_working_items_eviction_operation "
+            "ON working_items(eviction_operation_id) WHERE eviction_operation_id IS NOT NULL"
+        )
+        self._connection.execute(
             "CREATE UNIQUE INDEX idx_working_items_one_focus ON working_items(context_id) "
             "WHERE focused=1 AND status='active'"
         )
@@ -853,6 +857,12 @@ class SQLiteStore:
                         OR NEW.eviction_operation_id IS NOT OLD.eviction_operation_id
                     ))
                     OR (NEW.status='evicted' AND OLD.status<>'active')
+                    OR (NEW.status='evicted' AND NOT EXISTS (
+                        SELECT 1 FROM working_item_add_audit
+                        WHERE operation_id=NEW.eviction_operation_id
+                          AND evicted_item_id=OLD.item_id
+                          AND decision='capacity_eviction'
+                    ))
                BEGIN
                    SELECT RAISE(ABORT, 'evicted item status and provenance are terminal');
                END"""
