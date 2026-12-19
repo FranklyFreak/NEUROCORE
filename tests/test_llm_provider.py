@@ -186,5 +186,18 @@ class OllamaProviderTests(unittest.TestCase):
         self.assertFalse(health.available)
         self.assertIn("model not found", health.details)
 
+
+    def test_cancel_registered_before_dispatch_is_not_lost(self):
+        provider = self._provider()
+        request = LLMRequest(
+            user_prompt="hello", system_prompt="system",
+            request_id="cancel-before-dispatch",
+        )
+        provider.prepare_request(request.request_id)
+        provider.cancel(request.request_id)
+        with self.assertRaises(LLMRequestCancelled):
+            provider.generate(request)
+        self.assertFalse(OllamaTestHandler.started.is_set())
+
 if __name__ == "__main__":
     unittest.main()

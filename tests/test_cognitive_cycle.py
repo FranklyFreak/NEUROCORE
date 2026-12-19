@@ -32,6 +32,9 @@ class FakeProvider:
         return ProviderHealth(True, self.NAME, self.model, "available")
 
     def generate(self, request):
+        if self.cancelled.is_set():
+            from neurocore.llm.ollama import LLMRequestCancelled
+            raise LLMRequestCancelled("cancelled before provider execution")
         self.calls += 1
         self.last_request = request
         self.started.set()
@@ -176,6 +179,41 @@ class CognitiveCycleTests(unittest.TestCase):
             worker.join(timeout=2)
             cycle.close()
 
+
+
+    def test_stop_during_context_build_prevents_provider_dispatch(self):
+        self._select_real_context()
+        base_builder = CognitiveContextBuilder(self.runtime)
+        started = threading.Event()
+        release = threading.Event()
+
+        class BlockingBuilder:
+            def build(inner_self, prompt):
+                started.set()
+                release.wait(timeout=2)
+                return base_builder.build(prompt)
+
+        provider = FakeProvider()
+        llm = LLMService(
+            provider, BlockingBuilder(),
+            system_prompt="Пассивный тестовый слой.",
+        )
+        cycle = CognitiveCycleService(
+            self.runtime, llm, self.runtime.event_bus,
+        )
+        worker = threading.Thread(target=cycle.run_once)
+        worker.start()
+        try:
+            self.assertTrue(started.wait(timeout=2))
+            cycle.request_stop()
+            release.set()
+            worker.join(timeout=2)
+            self.assertFalse(worker.is_alive())
+            self.assertEqual(provider.calls, 0)
+            self.assertEqual(cycle.snapshot()["state"], "stopped")
+        finally:
+            release.set()
+            cycle.close()
 
 if __name__ == "__main__":
     unittest.main()

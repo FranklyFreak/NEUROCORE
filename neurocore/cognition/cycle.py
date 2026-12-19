@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from neurocore.core.events import EventBus, SystemEvent
 from neurocore.llm.ollama import LLMRequestCancelled
+from neurocore.llm.service import LLMServiceCancelled
 
 
 @dataclass(frozen=True)
@@ -87,6 +88,7 @@ class CognitiveCycleService:
         self._paused = False
         self._in_flight = False
         self._active_request_id: str | None = None
+        self._active_cancel_event: threading.Event | None = None
         self._scheduler_thread: threading.Thread | None = None
         self._session_started: float | None = None
         self._session_cycles = 0
@@ -164,6 +166,8 @@ class CognitiveCycleService:
                 raise CycleBusyError("A cognitive cycle is already in flight")
             self._in_flight = True
             self._active_request_id = request_id
+            cancel_event = threading.Event()
+            self._active_cancel_event = cancel_event
 
         try:
             if context_id is None:
@@ -198,7 +202,9 @@ class CognitiveCycleService:
                     error="Could not persist cycle start event",
                 )
 
-            response = self.llm_service.generate(self.DEFAULT_PROMPT, request_id=request_id)
+            response = self.llm_service.generate(
+                self.DEFAULT_PROMPT, request_id=request_id, cancel_event=cancel_event,
+            )
             with self._condition:
                 cancelled = self._stop_requested
             if cancelled:
@@ -244,7 +250,7 @@ class CognitiveCycleService:
             )
             self._last_result = result
             return result
-        except LLMRequestCancelled:
+        except (LLMRequestCancelled, LLMServiceCancelled):
             result = CycleResult(
                 cycle_id, "cancelled", context_id,
                 provider=provider_name, model=model_name,
@@ -283,6 +289,7 @@ class CognitiveCycleService:
             with self._condition:
                 self._in_flight = False
                 self._active_request_id = None
+                self._active_cancel_event = None
                 self._session_cycles += 1
                 self._condition.notify_all()
 
@@ -393,6 +400,9 @@ class CognitiveCycleService:
             self._stop_requested = True
             self._state = "stopping" if self._in_flight else "stopped"
             request_id = self._active_request_id
+            cancel_event = self._active_cancel_event
+            if cancel_event is not None:
+                cancel_event.set()
             thread_alive = (
                 self._scheduler_thread is not None
                 and self._scheduler_thread.is_alive()

@@ -98,6 +98,7 @@ class OllamaProvider:
     def __init__(self, config: OllamaConfig) -> None:
         self.config = config
         self._cancel_events: dict[str, threading.Event] = {}
+        self._in_flight_ids: set[str] = set()
         self._lock = threading.RLock()
         # Never inherit system proxies or follow redirects with prompt/context payloads.
         self._opener = build_opener(ProxyHandler({}), _NoRedirectHandler())
@@ -160,6 +161,19 @@ class OllamaProvider:
             "model available" if available else "Ollama reachable; configured model not found",
         )
 
+    def prepare_request(self, request_id: str) -> None:
+        """Register cancellation before context construction or network dispatch."""
+        with self._lock:
+            if request_id in self._cancel_events or request_id in self._in_flight_ids:
+                raise ValueError("request_id is already registered")
+            self._cancel_events[request_id] = threading.Event()
+
+    def discard_request(self, request_id: str) -> None:
+        """Release a prepared request that was cancelled before provider dispatch."""
+        with self._lock:
+            if request_id not in self._in_flight_ids:
+                self._cancel_events.pop(request_id, None)
+
     def cancel(self, request_id: str) -> None:
         with self._lock:
             event = self._cancel_events.get(request_id)
@@ -191,11 +205,18 @@ class OllamaProvider:
         encoded = json.dumps(body, ensure_ascii=False).encode("utf-8")
         if len(encoded) > self.config.max_request_bytes:
             raise ValueError("LLM request exceeds configured size limit")
-        cancel_event = threading.Event()
         with self._lock:
-            if request.request_id in self._cancel_events:
+            if request.request_id in self._in_flight_ids:
                 raise ValueError("request_id is already in flight")
-            self._cancel_events[request.request_id] = cancel_event
+            cancel_event = self._cancel_events.get(request.request_id)
+            if cancel_event is None:
+                cancel_event = threading.Event()
+                self._cancel_events[request.request_id] = cancel_event
+            self._in_flight_ids.add(request.request_id)
+            if cancel_event.is_set():
+                self._cancel_events.pop(request.request_id, None)
+                self._in_flight_ids.discard(request.request_id)
+                raise LLMRequestCancelled("LLM request was cancelled before dispatch")
         started = time.monotonic()
         try:
             if cancel_event.is_set():
@@ -223,3 +244,4 @@ class OllamaProvider:
         finally:
             with self._lock:
                 self._cancel_events.pop(request.request_id, None)
+                self._in_flight_ids.discard(request.request_id)

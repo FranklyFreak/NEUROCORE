@@ -2,8 +2,14 @@
 from __future__ import annotations
 
 from uuid import uuid4
+from threading import Event
 
+from neurocore.llm.ollama import LLMRequestCancelled
 from neurocore.llm.contracts import LLMRequest, LLMResponse, LLMProvider
+
+
+class LLMServiceCancelled(RuntimeError):
+    """A request was cancelled before provider dispatch."""
 
 
 class LLMService:
@@ -22,20 +28,41 @@ class LLMService:
         self.system_prompt = system_prompt.strip()
         self.max_prompt_chars = max_prompt_chars
 
-    def generate(self, user_prompt: str, request_id: str | None = None) -> LLMResponse:
+    def generate(
+        self, user_prompt: str, request_id: str | None = None,
+        cancel_event: Event | None = None,
+    ) -> LLMResponse:
         prompt = user_prompt.strip()
         if not prompt:
             raise ValueError("user_prompt cannot be empty")
         if len(prompt) > self.max_prompt_chars:
             raise ValueError("user_prompt exceeds configured size limit")
-        snapshot = self.context_builder.build(prompt)
-        request = LLMRequest(
-            user_prompt=prompt,
-            system_prompt=self.system_prompt,
-            context_snapshot=snapshot.to_dict(),
-            request_id=request_id or str(uuid4()),
-        )
-        return self.provider.generate(request)
+        request_id = request_id or str(uuid4())
+        prepare = getattr(self.provider, "prepare_request", None)
+        discard = getattr(self.provider, "discard_request", None)
+        prepared = callable(prepare)
+        if prepared:
+            prepare(request_id)
+        dispatched = False
+        try:
+            if cancel_event is not None and cancel_event.is_set():
+                raise LLMServiceCancelled("LLM request cancelled before context construction")
+            snapshot = self.context_builder.build(prompt)
+            if cancel_event is not None and cancel_event.is_set():
+                raise LLMServiceCancelled("LLM request cancelled during context construction")
+            request = LLMRequest(
+                user_prompt=prompt,
+                system_prompt=self.system_prompt,
+                context_snapshot=snapshot.to_dict(),
+                request_id=request_id,
+            )
+            if cancel_event is not None and cancel_event.is_set():
+                raise LLMServiceCancelled("LLM request cancelled before provider dispatch")
+            dispatched = True
+            return self.provider.generate(request)
+        finally:
+            if prepared and not dispatched and callable(discard):
+                discard(request_id)
 
     def cancel(self, request_id: str) -> None:
         """Request provider-side cancellation; no cognitive state is modified."""
