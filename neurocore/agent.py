@@ -302,14 +302,14 @@ class AgentController:
             args = proposal.arguments
             if proposal.action_type == "goal.create":
                 result = self.runtime.goals.create_goal(
-                    args["title"], self.SOURCE, args.get("description", ""),
-                    args.get("desired_outcome", ""), args.get("parent_goal_id"),
+                    args["title"], self.SOURCE, args.get("description") or "",
+                    args.get("desired_outcome") or "", args.get("parent_goal_id"),
                     {"agent_proposal_id": proposal_id, "operation_id": operation_id,
                      "rationale": proposal.rationale},
                 )
             elif proposal.action_type == "task.create":
                 result = self.runtime.tasks.create_task(
-                    args["title"], self.SOURCE, args.get("description", ""),
+                    args["title"], self.SOURCE, args.get("description") or "",
                     float(args.get("priority", 0.5)),
                     {"agent_proposal_id": proposal_id, "operation_id": operation_id,
                      "rationale": proposal.rationale},
@@ -345,7 +345,7 @@ class AgentController:
             elif proposal.action_type == "concept.create":
                 result = self.runtime.knowledge.create_concept(
                     args["canonical_name"], self.SOURCE,
-                    args.get("description", ""),
+                    args.get("description") or "",
                     {"agent_proposal_id": proposal_id, "operation_id": operation_id,
                      "rationale": proposal.rationale},
                 )
