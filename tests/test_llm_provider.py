@@ -1,0 +1,156 @@
+"""Local-only provider contract tests; the fake HTTP server is transport test data only."""
+from __future__ import annotations
+
+import json
+import threading
+import time
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.error import URLError
+
+from neurocore.llm.contracts import LLMRequest
+from neurocore.llm.ollama import (
+    LLMRequestCancelled, OllamaConfig, OllamaProvider, ProviderDisabledError,
+    ProviderResponseError,
+)
+
+
+class OllamaTestHandler(BaseHTTPRequestHandler):
+    mode = "ok"
+    started = threading.Event()
+    last_request = None
+
+    def log_message(self, *_args):
+        return
+
+    def _send(self, status, body, content_type="application/json"):
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        if self.path != "/api/tags":
+            self._send(404, b"{}")
+            return
+        self._send(200, json.dumps({"models": [{"name": "chronicle:latest"}]}).encode())
+
+    def do_POST(self):
+        self.__class__.started.set()
+        length = int(self.headers.get("Content-Length", "0"))
+        self.__class__.last_request = json.loads(self.rfile.read(length).decode())
+        mode = self.__class__.mode
+        if mode == "delay":
+            time.sleep(0.15)
+        if mode == "error":
+            self._send(503, b'{"error":"offline"}')
+        elif mode == "malformed":
+            self._send(200, b"not-json")
+        elif mode == "large":
+            self._send(200, b'{"message":{"content":"' + b"x" * 4096 + b'"}}')
+        else:
+            self._send(200, json.dumps({
+                "model": "chronicle:latest",
+                "created_at": "2026-12-19T00:00:00Z",
+                "message": {"content": "Локальный ответ"},
+            }).encode())
+
+
+class OllamaProviderTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.server = ThreadingHTTPServer(("127.0.0.1", 0), OllamaTestHandler)
+        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
+        cls.thread.start()
+        cls.endpoint = f"http://127.0.0.1:{cls.server.server_port}"
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+        cls.thread.join(timeout=2)
+
+    def setUp(self):
+        OllamaTestHandler.mode = "ok"
+        OllamaTestHandler.started.clear()
+        OllamaTestHandler.last_request = None
+
+    def _provider(self, **kwargs):
+        config = OllamaConfig(
+            endpoint=self.endpoint, model="chronicle:latest", enabled=True, **kwargs,
+        )
+        return OllamaProvider(config)
+
+    def test_provider_is_disabled_by_default_and_makes_no_request(self):
+        provider = OllamaProvider(OllamaConfig(model="chronicle:latest"))
+        self.assertFalse(provider.health().available)
+        with self.assertRaises(ProviderDisabledError):
+            provider.generate(LLMRequest("hello", "system"))
+
+    def test_endpoint_policy_rejects_external_hosts_and_allows_explicit_private_lan(self):
+        with self.assertRaisesRegex(ValueError, "not loopback"):
+            OllamaConfig(endpoint="http://8.8.8.8:11434", model="chronicle", enabled=True)
+        lan = OllamaConfig(
+            endpoint="http://10.11.11.195:11434", model="chronicle",
+            enabled=True, allow_lan=True,
+        )
+        self.assertTrue(lan.allow_lan)
+
+    def test_health_and_generate_use_only_passive_chat_endpoint(self):
+        provider = self._provider()
+        health = provider.health()
+        self.assertTrue(health.available)
+        response = provider.generate(LLMRequest(
+            user_prompt="Привет", system_prompt="Отвечай кратко",
+            context_snapshot={"working_items": [{"item_id": "real-item"}]},
+        ))
+        self.assertEqual(response.text, "Локальный ответ")
+        self.assertEqual(response.model, "chronicle:latest")
+        body = OllamaTestHandler.last_request
+        self.assertEqual(set(body), {"model", "messages", "stream", "options"})
+        self.assertFalse(body["stream"])
+        self.assertNotIn("tools", body)
+        self.assertIn("real-item", body["messages"][0]["content"])
+
+    def test_malformed_and_http_error_responses_are_reported(self):
+        provider = self._provider()
+        OllamaTestHandler.mode = "malformed"
+        with self.assertRaises(ProviderResponseError):
+            provider.generate(LLMRequest("hello", "system"))
+        OllamaTestHandler.mode = "error"
+        with self.assertRaisesRegex(ProviderResponseError, "HTTP 503"):
+            provider.generate(LLMRequest("hello", "system"))
+
+    def test_response_size_limit_is_enforced(self):
+        provider = OllamaProvider(OllamaConfig(
+            endpoint=self.endpoint, model="chronicle:latest", enabled=True,
+            max_response_bytes=1024,
+        ))
+        OllamaTestHandler.mode = "large"
+        with self.assertRaisesRegex(ProviderResponseError, "size limit"):
+            provider.generate(LLMRequest("hello", "system"))
+
+    def test_cancellation_discards_in_flight_response(self):
+        provider = self._provider()
+        OllamaTestHandler.mode = "delay"
+        request = LLMRequest("hello", "system")
+        errors = []
+
+        def run():
+            try:
+                provider.generate(request)
+            except Exception as exc:
+                errors.append(exc)
+
+        worker = threading.Thread(target=run)
+        worker.start()
+        self.assertTrue(OllamaTestHandler.started.wait(timeout=2))
+        provider.cancel(request.request_id)
+        worker.join(timeout=3)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(len(errors), 1)
+        self.assertIsInstance(errors[0], LLMRequestCancelled)
+
+
+if __name__ == "__main__":
+    unittest.main()
