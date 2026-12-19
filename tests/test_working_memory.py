@@ -136,6 +136,7 @@ class WorkingMemoryTests(unittest.TestCase):
             "trg_goals_parent_immutable", "trg_goals_no_terminal_parent_insert",
             "trg_goals_no_terminal_with_active_children", "trg_goals_terminal_is_final",
             "trg_tasks_goal_nonterminal_insert", "trg_tasks_goal_nonterminal_update",
+        "trg_tasks_goal_provenance_insert", "trg_tasks_goal_provenance_update",
         ):
             connection.execute(f"DROP TRIGGER IF EXISTS {trigger}")
         connection.execute("DROP INDEX IF EXISTS idx_tasks_goal_id")
