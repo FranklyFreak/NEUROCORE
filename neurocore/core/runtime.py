@@ -217,6 +217,7 @@ class NeuroCore:
         timeout_seconds: float = 300.0,
         temperature: float = 0.2,
         num_ctx: int = 4096,
+        think: bool | str | None = False,
     ):
         if not model or not model.strip():
             raise ValueError("An explicit Ollama model tag is required")
@@ -232,6 +233,7 @@ class NeuroCore:
             temperature=temperature,
             num_ctx=num_ctx,
             allow_lan=allow_lan,
+            think=think,
         )
         provider = OllamaProvider(config)
         health = provider.health()
