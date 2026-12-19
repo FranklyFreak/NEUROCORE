@@ -902,7 +902,7 @@ class MainWindow(QMainWindow):
             self.reclassify_link_combo.clear()
             for link in links:
                 self.reclassify_link_combo.addItem(
-                    f"{link.relation_kind} · исходная строка: {link.relation_type!r} · {link.link_id[:8]}",
+                    f"{ru.association_kind(link.relation_kind)} · исходная строка: {link.relation_type!r} · {link.link_id[:8]}",
                     link.link_id,
                 )
             self.reclassify_link_combo.blockSignals(False)
