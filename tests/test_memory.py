@@ -41,7 +41,7 @@ class MemoryTests(unittest.TestCase):
     def test_memory_graph_contains_only_persisted_records_and_links(self) -> None:
         first = self.runtime.memory.create("episodic", "Событие А", "test")
         second = self.runtime.memory.create("semantic", "Понятие Б", "test")
-        self.runtime.memory.associate(first.memory_id, second.memory_id, "mentions", "Явная связь", "test:user")
+        self.runtime.memory.associate(first.memory_id, second.memory_id, "supports", "Явная связь", "test:user")
         snapshot = self.runtime.memory_graph.snapshot()
         self.assertEqual({node.memory_id for node in snapshot.nodes}, {first.memory_id, second.memory_id})
         self.assertEqual(len(snapshot.edges), 1)
@@ -78,7 +78,7 @@ class MemoryTests(unittest.TestCase):
     def test_archive_hides_record_but_preserves_associations_and_audit(self) -> None:
         first = self.runtime.memory.create("episodic", "Запись для архива", "test")
         second = self.runtime.memory.create("semantic", "Связанное понятие", "test")
-        self.runtime.memory.associate(first.memory_id, second.memory_id, "related", "Проверка", "test")
+        self.runtime.memory.associate(first.memory_id, second.memory_id, "related_to", "Проверка", "test")
         self.runtime.memory.archive(first.memory_id)
         self.assertEqual([item.memory_id for item in self.runtime.memory.list()], [second.memory_id])
         self.assertEqual(len(self.runtime.memory.links(first.memory_id)), 1)
