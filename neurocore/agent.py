@@ -56,11 +56,20 @@ class AgentController:
         self._active = False
         self._active_request_id: str | None = None
         self._active_cancel: Event | None = None
+        self._done = Event()
+        self._done.set()
+        self._closed = False
 
     @property
     def is_busy(self) -> bool:
         with self._lock:
             return self._active
+
+    def close(self, timeout: float = 310.0) -> bool:
+        with self._lock:
+            self._closed = True
+        self.cancel()
+        return self._done.wait(max(0.0, timeout))
 
     def cancel(self) -> None:
         with self._lock:
@@ -73,11 +82,14 @@ class AgentController:
 
     def propose(self, user_intent: str) -> ActionProposal:
         with self._lock:
+            if self._closed:
+                raise AgentPolicyError("Agent controller is closed")
             if self._active:
                 raise AgentPolicyError("An agent proposal is already being generated")
             if self.runtime.conversation.is_busy:
                 raise AgentPolicyError("Finish or cancel the chat request before proposing an action")
             self._active = True
+            self._done.clear()
             self._active_request_id = str(uuid4())
             self._active_cancel = Event()
             request_id = self._active_request_id
@@ -89,6 +101,7 @@ class AgentController:
                 self._active = False
                 self._active_request_id = None
                 self._active_cancel = None
+                self._done.set()
 
     def _propose(self, user_intent: str, request_id: str, cancel_event: Event) -> ActionProposal:
         intent = user_intent.strip()
