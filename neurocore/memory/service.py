@@ -7,6 +7,7 @@ from uuid import UUID, uuid4
 from neurocore.core.events import EventBus, SystemEvent
 from neurocore.memory.models import MEMORY_TYPES, MemoryItem, MemoryLink
 from neurocore.storage.sqlite_store import SQLiteStore
+from neurocore.memory.errors import AssociationUsageIdempotencyConflictError
 
 
 _UNSET = object()
@@ -151,6 +152,38 @@ class MemoryService:
                            "actor": source, "operation_id": operation_id,
                        })
         return link
+
+    def confirm_association_use(
+        self, link_id: str, actor: str, rationale: str, operation_id: str,
+    ) -> MemoryLink:
+        actor, rationale = actor.strip(), rationale.strip()
+        if not actor or not rationale:
+            raise ValueError("Actor and rationale are required for confirmed association use")
+        try:
+            operation_id = str(UUID(operation_id))
+        except (TypeError, ValueError, AttributeError) as exc:
+            raise ValueError("operation_id must be a UUID") from exc
+        event = SystemEvent.create(
+            "memory.association_usage_confirmed", self.COMPONENT_ID,
+            "Пользователь подтвердил использование ассоциации",
+            {
+                "link_id": link_id, "action": "user_confirmed",
+                "actor": actor, "rationale": rationale, "operation_id": operation_id,
+            },
+        )
+        link, applied, _audit = self.store.confirm_memory_link_usage(
+            link_id=link_id, action="user_confirmed", actor=actor,
+            rationale=rationale, operation_id=operation_id,
+            event_id=event.event_id, occurred_at=event.occurred_at,
+        )
+        if applied:
+            self.event_bus.publish(event)
+        return link
+
+    def association_usage(self, link_id: str, limit: int = 100) -> list[dict[str, Any]]:
+        if not self.store.memory_link_exists(link_id):
+            raise KeyError(link_id)
+        return self.store.association_usage_events(link_id, limit)
 
     def links(self, memory_id: str | None = None) -> list[MemoryLink]:
         return self.store.memory_links(memory_id)
