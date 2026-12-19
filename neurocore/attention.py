@@ -62,9 +62,15 @@ class AttentionService:
         self.working_memory = working_memory
         self.tasks = tasks
         self.goals = goals
-        self.event_bus.subscribe(self._handle_event)
+        self.enabled = self.store._connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='working_memory_state'"
+        ).fetchone() is not None
+        if self.enabled:
+            self.event_bus.subscribe(self._handle_event)
 
     def evaluate(self, context_id: str | None = None) -> AttentionEvaluation:
+        if not self.enabled:
+            raise RuntimeError("AttentionService требует schema 13")
         current = self.working_memory.get_current_context()
         if current is None:
             if context_id is not None:
@@ -107,6 +113,8 @@ class AttentionService:
         )
 
     def recompute(self, reason: str = "explicit_recompute") -> AttentionDecision | None:
+        if not self.enabled:
+            raise RuntimeError("AttentionService требует schema 13")
         current = self.working_memory.get_current_context()
         if current is None:
             return None
@@ -145,6 +153,8 @@ class AttentionService:
         return decision
 
     def decisions(self, context_id: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
+        if not self.enabled:
+            raise RuntimeError("AttentionService требует schema 13")
         return self.store.list_attention_decisions(context_id, limit)
 
     def _active_work_relevance(self, context: WorkingContext) -> bool:
