@@ -151,6 +151,8 @@ class WorkingMemoryService:
         if metadata is not None and not isinstance(metadata, dict):
             raise ValueError("Метаданные рабочего элемента должны быть словарём")
         self._validate_priority(priority)
+        if operation_id is not None and not operation_id.strip():
+            raise ValueError("ID операции добавления не может быть пустым")
         operation_id = operation_id or str(uuid4())
         item_id = str(uuid4())
         event = SystemEvent.create(
@@ -187,6 +189,8 @@ class WorkingMemoryService:
         self._validate_priority(priority)
         memory = self.memory.get(memory_id)
         source = f"memory:{memory.source}"
+        if operation_id is not None and not operation_id.strip():
+            raise ValueError("ID операции добавления не может быть пустым")
         operation_id = operation_id or str(uuid4())
         item_id = str(uuid4())
         event = SystemEvent.create(
@@ -222,6 +226,8 @@ class WorkingMemoryService:
         return self.store.list_working_item_add_audit(context_id, limit)
 
     def list_items(self, context_id: str, status: str | None = None) -> list[WorkingItem]:
+        if status is not None and status not in self.ITEM_STATUSES:
+            raise ValueError(f"Недопустимый статус рабочего элемента: {status}")
         return [WorkingItem(**row) for row in self.store.list_working_items(context_id, status)]
 
     def get_item(self, item_id: str) -> WorkingItem:
