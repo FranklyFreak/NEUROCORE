@@ -47,12 +47,17 @@ class OllamaConfig:
     max_response_bytes: int = 1_000_000
     allow_lan: bool = False
     catalog_timeout_seconds: float = 20.0
+    think: bool | str | None = False
 
     def __post_init__(self) -> None:
         if self.timeout_seconds <= 0 or self.timeout_seconds > 600:
             raise ValueError("timeout_seconds must be in (0, 600]")
         if self.catalog_timeout_seconds <= 0 or self.catalog_timeout_seconds > 60:
             raise ValueError("catalog_timeout_seconds must be in (0, 60]")
+        if self.think is not None and not isinstance(self.think, (bool, str)):
+            raise ValueError("think must be true, false, a supported level string, or None")
+        if isinstance(self.think, str) and not self.think.strip():
+            raise ValueError("think level cannot be empty")
         if not 0.0 <= self.temperature <= 2.0:
             raise ValueError("temperature must be between 0 and 2")
         if not isinstance(self.num_ctx, int) or not 256 <= self.num_ctx <= 262144:
@@ -234,6 +239,7 @@ class OllamaProvider:
                 {"role": "user", "content": request.user_prompt},
             ],
             "stream": True,
+            "think": self.config.think,
             "options": {
                 "temperature": self.config.temperature,
                 "num_ctx": self.config.num_ctx,
