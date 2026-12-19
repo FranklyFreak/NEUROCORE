@@ -17,6 +17,7 @@ from neurocore.consolidation import ConsolidationService
 from neurocore.working_memory import WorkingMemoryService
 from neurocore.tasks import TaskService
 from neurocore.goals import GoalService
+from neurocore.attention import AttentionService
 
 
 class NeuroCore:
@@ -100,6 +101,11 @@ class NeuroCore:
             component_type="service", description="Maintains bounded task contexts, active focus, temporary items and explicit routing events.",
             dependencies=("storage.sqlite_store", "core.event_bus", "core.component_registry", "memory.memory_service"),
         ),
+        ComponentDescriptor(
+            component_id="attention.attention_service", name="Attention Service", area="Attention",
+            component_type="service", description="Ranks real active items in the explicitly selected working context and records explainable focus decisions.",
+            dependencies=("working_memory.service", "tasks.task_service", "goals.goal_service", "storage.sqlite_store", "core.event_bus"),
+        ),
     )
 
     def __init__(self, data_dir: Path, embedding_model: str | None = None) -> None:
@@ -120,6 +126,9 @@ class NeuroCore:
         self.tasks = TaskService(self.store, self.event_bus)
         self.goals = GoalService(self.store, self.event_bus)
         self.working_memory = WorkingMemoryService(self.store, self.event_bus, self.memory, self.registry)
+        self.attention = AttentionService(
+            self.store, self.event_bus, self.working_memory, self.tasks, self.goals,
+        )
         self.event_bus.subscribe(self.store.save_event)
         self._register_initial_components()
         self.registry.validate_dependencies()
