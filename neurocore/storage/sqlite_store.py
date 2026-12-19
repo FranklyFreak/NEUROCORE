@@ -1055,6 +1055,15 @@ class SQLiteStore:
             result.append(item)
         return result
 
+    def delete_cognitive_cycle_events(self) -> int:
+        """Delete only the cognitive-cycle journal, preserving every other event."""
+        with self._lock, self._connection:
+            cursor = self._connection.execute(
+                "DELETE FROM events WHERE source_id=? AND event_type GLOB 'cognition.cycle.*'",
+                ("cognition.cycle_service",),
+            )
+            return max(0, int(cursor.rowcount))
+
     def create_memory(self, memory_id: str, memory_type: str, content: str, source: str,
                       tags: tuple[str, ...], metadata: dict[str, Any], created_at: str | None = None,
                       event_date: str | None = None):
