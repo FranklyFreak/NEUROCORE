@@ -1369,14 +1369,21 @@ class SQLiteStore:
             raise KeyError(goal_id)
         return self._goal_from_row(row)
 
-    def list_goals(self, status: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
+    def list_goals(self, status: str | None = None, limit: int = 100,
+                   parent_goal_id: str | None = None) -> list[dict[str, Any]]:
         if limit < 1:
             raise ValueError("limit must be positive")
         query = "SELECT * FROM goals"
+        clauses: list[str] = []
         params: tuple[Any, ...] = ()
         if status is not None:
-            query += " WHERE status=?"
-            params = (status,)
+            clauses.append("status=?")
+            params += (status,)
+        if parent_goal_id is not None:
+            clauses.append("parent_goal_id=?")
+            params += (parent_goal_id,)
+        if clauses:
+            query += " WHERE " + " AND ".join(clauses)
         query += (
             " ORDER BY CASE status WHEN 'active' THEN 0 WHEN 'paused' THEN 1 "
             "WHEN 'pending' THEN 2 ELSE 3 END, created_at, goal_id LIMIT ?"
