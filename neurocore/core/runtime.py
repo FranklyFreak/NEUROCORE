@@ -318,7 +318,10 @@ class NeuroCore:
     def close(self) -> None:
         if self._closed:
             return
-        self.conversation.close()
+        if not self.agent.close(timeout=310.0):
+            raise RuntimeError("Agent proposal did not stop before Runtime shutdown")
+        if not self.conversation.close(timeout=310.0):
+            raise RuntimeError("Chronicle chat did not stop before Runtime shutdown")
         self.cognitive_cycle.close()
         self.emit("runtime.stopped", "core.runtime", "NEUROCORE runtime stopped")
         self.store.close()
