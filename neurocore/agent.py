@@ -285,6 +285,8 @@ class AgentController:
             self._pending.pop(proposal_id, None)
         if not self.runtime.chronicle_connected:
             raise AgentPolicyError("Chronicle was disconnected before action execution")
+        if self.runtime.conversation.is_busy or self.is_busy:
+            raise AgentPolicyError("Finish the active Chronicle request before executing an action")
         if self.runtime.cognitive_cycle.snapshot()["state"] != "stopped":
             raise AgentPolicyError("Stop the cognitive cycle before executing an agent action")
         operation_id = str(uuid4())
