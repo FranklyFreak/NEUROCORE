@@ -91,5 +91,89 @@ class SemanticMemoryIndexTests(unittest.TestCase):
         self.assertEqual([item.memory.memory_id for item in result], [memory.memory_id])
 
 
+
+    def test_status_uses_bounded_pages_and_counts_stale_vectors(self):
+        class Provider:
+            model_name = "test:paged-status"
+            is_loaded = False
+            def embed_documents(self, texts):
+                return [[1.0, 0.0] for _ in texts]
+            def embed_query(self, text):
+                return [1.0, 0.0]
+
+        memories = [
+            self.runtime.memory.create("semantic", f"Постраничная запись {i}", "test:user")
+            for i in range(5)
+        ]
+        for memory in memories[:3]:
+            self.runtime.store.save_embedding(
+                memory.memory_id, Provider.model_name,
+                SemanticMemoryService._content_hash(memory), [1.0, 0.0],
+            )
+        service = SemanticMemoryService(
+            self.runtime.store, self.runtime.event_bus, provider=Provider()
+        )
+        service.SCAN_BATCH_SIZE = 2
+        status = service.status()
+        self.assertEqual(status["active_memories"], 5)
+        self.assertEqual(status["current_vectors"], 3)
+        self.assertEqual(status["pending_vectors"], 2)
+
+    def test_index_pending_scans_pages_and_saves_batches(self):
+        class Provider:
+            model_name = "test:paged-index"
+            is_loaded = False
+            def embed_documents(self, texts):
+                return [[1.0, 0.0] for _ in texts]
+            def embed_query(self, text):
+                return [1.0, 0.0]
+
+        memories = [
+            self.runtime.memory.create("semantic", f"Индексируемая запись {i}", "test:user")
+            for i in range(5)
+        ]
+        service = SemanticMemoryService(
+            self.runtime.store, self.runtime.event_bus, provider=Provider()
+        )
+        service.SCAN_BATCH_SIZE = 2
+        self.assertEqual(service.index_pending(batch_size=2), 5)
+        self.assertEqual(
+            self.runtime.store.count_embeddings(Provider.model_name), len(memories)
+        )
+        self.assertEqual(service.status()["pending_vectors"], 0)
+
+    def test_search_pages_active_vectors_and_preserves_top_k_order(self):
+        class Provider:
+            model_name = "test:paged-search"
+            is_loaded = False
+            def embed_documents(self, texts):
+                return [[1.0, 0.0] for _ in texts]
+            def embed_query(self, text):
+                return [1.0, 0.0]
+
+        memories = [
+            self.runtime.memory.create("semantic", f"Результат {i}", "test:user")
+            for i in range(5)
+        ]
+        vectors = ([1.0, 0.0], [0.0, 1.0], [1.0, 0.0], [0.0, 1.0], [1.0, 0.0])
+        for memory, vector in zip(memories, vectors):
+            self.runtime.store.save_embedding(
+                memory.memory_id, Provider.model_name,
+                SemanticMemoryService._content_hash(memory), list(vector),
+            )
+        service = SemanticMemoryService(
+            self.runtime.store, self.runtime.event_bus, provider=Provider()
+        )
+        service.SCAN_BATCH_SIZE = 2
+        results = service.search("query", limit=2)
+        expected = sorted(
+            [memory for memory, vector in zip(memories, vectors) if vector == [1.0, 0.0]],
+            key=lambda item: (item.created_at, item.memory_id),
+        )[:2]
+        self.assertEqual(
+            [item.memory.memory_id for item in results],
+            [item.memory_id for item in expected],
+        )
+
 if __name__ == "__main__":
     unittest.main()

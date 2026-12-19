@@ -1112,6 +1112,30 @@ class SQLiteStore:
             rows = self._connection.execute(query, params).fetchall()
         return [self._memory_from_row(row) for row in rows]
 
+    def count_active_memories(self) -> int:
+        """Count active memories without materializing their records."""
+        with self._lock:
+            row = self._connection.execute(
+                "SELECT COUNT(*) FROM memories WHERE deleted_at IS NULL"
+            ).fetchone()
+        return int(row[0])
+
+    def list_memories_page(self, after_memory_id: str | None = None,
+                           limit: int = 500):
+        """Return a bounded keyset page of active memories ordered by primary key."""
+        if limit < 1:
+            raise ValueError("limit must be positive")
+        query = "SELECT * FROM memories WHERE deleted_at IS NULL"
+        params: tuple[Any, ...] = ()
+        if after_memory_id is not None:
+            query += " AND memory_id > ?"
+            params = (after_memory_id,)
+        query += " ORDER BY memory_id ASC LIMIT ?"
+        params += (limit,)
+        with self._lock:
+            rows = self._connection.execute(query, params).fetchall()
+        return [self._memory_from_row(row) for row in rows]
+
     def search_memories(self, query: str, memory_type: str | None = None, limit: int = 100):
         if limit < 1:
             raise ValueError("limit must be positive")
@@ -1635,6 +1659,36 @@ class SQLiteStore:
                  datetime.now(timezone.utc).isoformat()),
             )
 
+    def save_embeddings_batch(
+        self, embeddings: list[tuple[str, str, str, list[float]]]
+    ) -> None:
+        """Persist a bounded batch of vectors in one SQLite transaction."""
+        if not embeddings:
+            return
+        from datetime import datetime, timezone
+        now = datetime.now(timezone.utc).isoformat()
+        rows = []
+        for memory_id, model_name, content_hash, vector in embeddings:
+            if not vector or any(not isinstance(value, (int, float)) for value in vector):
+                raise ValueError("Embedding vector must contain numeric values")
+            vector_json = json.dumps(
+                [float(value) for value in vector],
+                separators=(",", ":"), allow_nan=False,
+            )
+            rows.append((
+                memory_id, model_name, content_hash, len(vector), vector_json, now,
+            ))
+        with self._lock, self._connection:
+            self._connection.executemany(
+                """INSERT INTO memory_embeddings(
+                       memory_id,model_name,content_hash,dimensions,vector_json,updated_at
+                   ) VALUES(?,?,?,?,?,?)
+                   ON CONFLICT(memory_id,model_name) DO UPDATE SET
+                   content_hash=excluded.content_hash, dimensions=excluded.dimensions,
+                   vector_json=excluded.vector_json, updated_at=excluded.updated_at""",
+                rows,
+            )
+
     def has_current_embedding(self, memory_id: str, model_name: str, content_hash: str) -> bool:
         with self._lock:
             row = self._connection.execute(
@@ -1658,6 +1712,32 @@ class SQLiteStore:
             ).fetchall()
         return sum(1 for row in rows if current_hashes.get(row["memory_id"]) == row["content_hash"])
 
+    def current_embedding_hashes_for_batch(
+        self, model_name: str, memory_ids: list[str]
+    ) -> dict[str, str]:
+        """Fetch indexed hashes for a bounded set of memory IDs."""
+        if not memory_ids:
+            return {}
+        placeholders = ",".join("?" for _ in memory_ids)
+        with self._lock:
+            rows = self._connection.execute(
+                f"SELECT memory_id,content_hash FROM memory_embeddings "
+                f"WHERE model_name=? AND memory_id IN ({placeholders})",
+                (model_name, *memory_ids),
+            ).fetchall()
+        return {row["memory_id"]: row["content_hash"] for row in rows}
+
+    def count_current_embeddings_for_batch(
+        self, model_name: str, current_hashes: dict[str, str]
+    ) -> int:
+        existing = self.current_embedding_hashes_for_batch(
+            model_name, list(current_hashes)
+        )
+        return sum(
+            1 for memory_id, digest in current_hashes.items()
+            if existing.get(memory_id) == digest
+        )
+
     def list_embeddings(self, model_name: str) -> list[dict[str, Any]]:
         with self._lock:
             rows = self._connection.execute(
@@ -1665,6 +1745,37 @@ class SQLiteStore:
                 "FROM memory_embeddings WHERE model_name=? ORDER BY memory_id", (model_name,)
             ).fetchall()
         return [{**dict(row), "vector": json.loads(row["vector_json"])} for row in rows]
+
+    def list_active_memory_embeddings_page(
+        self, model_name: str, after_memory_id: str | None = None, limit: int = 500
+    ) -> list[dict[str, Any]]:
+        """Return active memory/vector pairs in bounded primary-key pages."""
+        if limit < 1:
+            raise ValueError("limit must be positive")
+        query = (
+            "SELECT m.*, e.content_hash AS embedding_content_hash, "
+            "e.dimensions AS embedding_dimensions, e.vector_json AS embedding_vector_json "
+            "FROM memory_embeddings e "
+            "JOIN memories m ON m.memory_id=e.memory_id "
+            "WHERE e.model_name=? AND m.deleted_at IS NULL"
+        )
+        params: tuple[Any, ...] = (model_name,)
+        if after_memory_id is not None:
+            query += " AND e.memory_id > ?"
+            params += (after_memory_id,)
+        query += " ORDER BY e.memory_id ASC LIMIT ?"
+        params += (limit,)
+        with self._lock:
+            rows = self._connection.execute(query, params).fetchall()
+        return [
+            {
+                "memory": self._memory_from_row(row),
+                "content_hash": row["embedding_content_hash"],
+                "dimensions": row["embedding_dimensions"],
+                "vector": json.loads(row["embedding_vector_json"]),
+            }
+            for row in rows
+        ]
 
     def create_knowledge_candidate(self, candidate_id: str, text: str, normalized: str,
                                    candidate_type: str, rationale: str, memory_id: str,

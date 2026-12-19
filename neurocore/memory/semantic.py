@@ -125,39 +125,70 @@ class SemanticMemoryService:
         payload = cls._embedding_text(memory).encode("utf-8")
         return hashlib.sha256(payload).hexdigest()
 
+    SCAN_BATCH_SIZE = 500
+
     def status(self) -> dict[str, int | str | bool]:
-        memories = self.store.list_memories(limit=1000000)
+        active_count = self.store.count_active_memories()
+        current = 0
+        after_memory_id = None
+        while True:
+            memories = self.store.list_memories_page(
+                after_memory_id=after_memory_id, limit=self.SCAN_BATCH_SIZE
+            )
+            if not memories:
+                break
+            after_memory_id = memories[-1].memory_id
+            hashes = {item.memory_id: self._content_hash(item) for item in memories}
+            current += self.store.count_current_embeddings_for_batch(
+                self.provider.model_name, hashes
+            )
         indexed = self.store.count_embeddings(self.provider.model_name)
-        current_hashes = {item.memory_id: self._content_hash(item) for item in memories}
-        current = self.store.count_current_embeddings(self.provider.model_name, current_hashes)
         return {
             "model_name": self.provider.model_name,
-            "active_memories": len(memories),
+            "active_memories": active_count,
             "indexed_vectors": indexed,
             "current_vectors": current,
-            "pending_vectors": len(memories) - current,
+            "pending_vectors": max(0, active_count - current),
             "model_loaded": bool(getattr(self.provider, "is_loaded", False)),
         }
 
     def index_pending(self, batch_size: int = 32) -> int:
         if batch_size < 1:
             raise ValueError("batch_size must be positive")
-        memories = self.store.list_memories(limit=1000000)
-        pending = [item for item in memories
-                   if not self.store.has_current_embedding(
-                       item.memory_id, self.provider.model_name, self._content_hash(item))]
         indexed = 0
-        for offset in range(0, len(pending), batch_size):
-            batch = pending[offset:offset + batch_size]
-            vectors = self.provider.embed_documents([self._embedding_text(item) for item in batch])
-            if len(vectors) != len(batch):
-                raise RuntimeError("Embedding provider returned an unexpected batch size")
-            for memory, vector in zip(batch, vectors):
-                self.store.save_embedding(
-                    memory.memory_id, self.provider.model_name,
-                    self._content_hash(memory), vector,
+        after_memory_id = None
+        while True:
+            memories = self.store.list_memories_page(
+                after_memory_id=after_memory_id, limit=self.SCAN_BATCH_SIZE
+            )
+            if not memories:
+                break
+            after_memory_id = memories[-1].memory_id
+            hashes = {item.memory_id: self._content_hash(item) for item in memories}
+            existing = self.store.current_embedding_hashes_for_batch(
+                self.provider.model_name, list(hashes)
+            )
+            pending = [
+                item for item in memories
+                if existing.get(item.memory_id) != hashes[item.memory_id]
+            ]
+            for offset in range(0, len(pending), batch_size):
+                batch = pending[offset:offset + batch_size]
+                vectors = self.provider.embed_documents(
+                    [self._embedding_text(item) for item in batch]
                 )
-                indexed += 1
+                if len(vectors) != len(batch):
+                    raise RuntimeError(
+                        "Embedding provider returned an unexpected batch size"
+                    )
+                self.store.save_embeddings_batch([
+                    (
+                        item.memory_id, self.provider.model_name,
+                        hashes[item.memory_id], vector,
+                    )
+                    for item, vector in zip(batch, vectors)
+                ])
+                indexed += len(batch)
         if indexed:
             self.event_bus.publish(SystemEvent.create(
                 "memory.semantic_index_updated", self.COMPONENT_ID,
@@ -176,23 +207,50 @@ class SemanticMemoryService:
             raise ValueError("limit must be positive")
         if min_score is not None and not -1.0 <= min_score <= 1.0:
             raise ValueError("min_score must be between -1 and 1")
-        active_items = self.store.list_memories(limit=1000000)
-        if not active_items:
-            return []
         if update_index:
             self.index_pending()
         query_vector = self.provider.embed_query(query)
-        active = {item.memory_id: item for item in active_items}
         results: list[SemanticSearchResult] = []
-        for row in self.store.list_embeddings(self.provider.model_name):
-            memory = active.get(row["memory_id"])
-            if memory is None or self._content_hash(memory) != row["content_hash"]:
-                continue
-            vector = row["vector"]
-            if len(vector) != len(query_vector):
-                continue
-            score = sum(left * right for left, right in zip(query_vector, vector))
-            if min_score is None or score >= min_score:
-                results.append(SemanticSearchResult(memory, score))
-        results.sort(key=lambda item: (-item.score, item.memory.created_at, item.memory.memory_id))
-        return results[:limit]
+        after_memory_id = None
+        while True:
+            rows = self.store.list_active_memory_embeddings_page(
+                self.provider.model_name,
+                after_memory_id=after_memory_id,
+                limit=self.SCAN_BATCH_SIZE,
+            )
+            if not rows:
+                break
+            after_memory_id = rows[-1]["memory"].memory_id
+            for row in rows:
+                memory = row["memory"]
+                if self._content_hash(memory) != row["content_hash"]:
+                    continue
+                vector = row["vector"]
+                if len(vector) != len(query_vector):
+                    continue
+                score = sum(left * right for left, right in zip(query_vector, vector))
+                if min_score is not None and score < min_score:
+                    continue
+                candidate = SemanticSearchResult(memory, score)
+                candidate_key = (
+                    -candidate.score, candidate.memory.created_at,
+                    candidate.memory.memory_id,
+                )
+                if len(results) < limit:
+                    results.append(candidate)
+                    if len(results) == limit:
+                        results.sort(key=lambda item: (
+                            -item.score, item.memory.created_at, item.memory.memory_id
+                        ))
+                elif candidate_key < (
+                    -results[-1].score, results[-1].memory.created_at,
+                    results[-1].memory.memory_id,
+                ):
+                    results[-1] = candidate
+                    results.sort(key=lambda item: (
+                        -item.score, item.memory.created_at, item.memory.memory_id
+                    ))
+        results.sort(key=lambda item: (
+            -item.score, item.memory.created_at, item.memory.memory_id
+        ))
+        return results
