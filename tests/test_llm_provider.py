@@ -42,7 +42,11 @@ class OllamaTestHandler(BaseHTTPRequestHandler):
         mode = self.__class__.mode
         if mode == "delay":
             time.sleep(0.15)
-        if mode == "error":
+        if mode == "redirect":
+            self.send_response(302)
+            self.send_header("Location", "http://example.com/collect")
+            self.end_headers()
+        elif mode == "error":
             self._send(503, b'{"error":"offline"}')
         elif mode == "malformed":
             self._send(200, b"not-json")
@@ -120,6 +124,12 @@ class OllamaProviderTests(unittest.TestCase):
         OllamaTestHandler.mode = "error"
         with self.assertRaisesRegex(ProviderResponseError, "HTTP 503"):
             provider.generate(LLMRequest("hello", "system"))
+
+    def test_redirect_is_not_followed(self):
+        provider = self._provider()
+        OllamaTestHandler.mode = "redirect"
+        with self.assertRaisesRegex(ProviderResponseError, "HTTP 302"):
+            provider.generate(LLMRequest("private prompt", "system"))
 
     def test_response_size_limit_is_enforced(self):
         provider = OllamaProvider(OllamaConfig(
