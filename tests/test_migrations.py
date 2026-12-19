@@ -180,6 +180,7 @@ class MigrationTests(unittest.TestCase):
                 (link_id, first.memory_id, second.memory_id, "  Custom / Raw  ",
                  "Legacy rationale", "2026-12-19T00:00:00+00:00", "legacy:source", 0.42),
             )
+            runtime.store._connection.commit()
             runtime.close()
         return data_dir / "neurocore.sqlite3", link_id
 
