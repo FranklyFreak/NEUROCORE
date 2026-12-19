@@ -141,7 +141,7 @@ class KnowledgeTests(unittest.TestCase):
             ).fetchone())
         self.assertEqual(self.runtime.store._connection.execute(
             "SELECT value FROM metadata WHERE key='schema_version'"
-        ).fetchone()[0], "10")
+        ).fetchone()[0], "11")
 
     def test_v3_database_upgrade_preserves_memories_and_associations(self) -> None:
         first = self.runtime.memory.create("episodic", "Создал запись", "test:user")
