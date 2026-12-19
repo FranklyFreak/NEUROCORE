@@ -57,6 +57,20 @@ class TypedAssociationTests(unittest.TestCase):
                 self.assertEqual((reverse.source_id, reverse.target_id),
                                  (self.second.memory_id, self.first.memory_id))
 
+    def test_typed_associations_survive_runtime_restart(self):
+        link = self.runtime.memory.associate(
+            self.first.memory_id, self.second.memory_id, "supports",
+            "Persistent explicit association", "test:user",
+        )
+        data_dir = Path(self.temp_dir.name)
+        self.runtime.close()
+        self.runtime = NeuroCore(data_dir)
+        restored = next(item for item in self.runtime.memory.links() if item.link_id == link.link_id)
+        self.assertEqual(restored.relation_kind, "supports")
+        self.assertEqual(restored.relation_type, "supports")
+        self.assertEqual(restored.source_id, self.first.memory_id)
+        self.assertEqual(restored.target_id, self.second.memory_id)
+
     def test_association_can_reference_archived_but_existing_memory(self):
         self.runtime.memory.archive(self.first.memory_id)
         link = self.runtime.memory.associate(
