@@ -211,7 +211,7 @@ class OllamaProviderTests(unittest.TestCase):
         with self.assertRaises(ProviderResponseError):
             provider.generate(LLMRequest("hello", "system"))
         OllamaTestHandler.mode = "error"
-        with self.assertRaisesRegex(ProviderResponseError, "HTTP 503"):
+        with self.assertRaisesRegex(ProviderUnavailableError, "HTTP 503"):
             provider.generate(LLMRequest("hello", "system"))
 
     def test_redirect_is_not_followed(self):
@@ -270,7 +270,7 @@ class OllamaProviderTests(unittest.TestCase):
     def test_catalog_http_failure_is_reported_as_provider_response_error(self):
         provider = OllamaProvider(OllamaConfig(endpoint=self.endpoint))
         OllamaTestHandler.catalog_mode = "error"
-        with self.assertRaisesRegex(ProviderResponseError, "HTTP 503"):
+        with self.assertRaisesRegex(ProviderUnavailableError, "HTTP 503"):
             provider.list_models()
 
     def test_truncated_catalog_response_is_reported_as_provider_unavailable(self):
