@@ -340,6 +340,7 @@ class CognitiveCycleTab(QWidget):
         self.runtime.cognitive_cycle.request_stop()
         timeout_ms = int((self.runtime.cognitive_cycle.stop_timeout_seconds + 5) * 1000)
         if not self.pool.waitForDone(timeout_ms):
-            # Do not destroy a live Qt worker pool; the caller must keep the window alive.
-            raise RuntimeError("Ollama operation is still running; wait for it to finish before closing NEUROCORE")
+            # The main window must ignore close while a worker still owns the Runtime.
+            return False
         self._workers.clear()
+        return True
