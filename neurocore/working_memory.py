@@ -44,6 +44,18 @@ class WorkingItem:
     updated_at: str
     metadata: dict[str, Any]
     focus_source: str | None = None
+    evicted_at: str | None = None
+    eviction_reason: str | None = None
+    eviction_source: str | None = None
+    eviction_operation_id: str | None = None
+
+
+class WorkingMemoryCapacityError(ValueError):
+    """Raised when a full context has no safe eviction candidate."""
+
+
+class WorkingMemoryIdempotencyConflictError(ValueError):
+    """Raised when an add operation ID is reused with a different payload."""
 
 
 class WorkingMemoryService:
@@ -55,7 +67,7 @@ class WorkingMemoryService:
     """
 
     CONTEXT_STATUSES = {"active", "paused", "closed"}
-    ITEM_STATUSES = {"active", "removed"}
+    ITEM_STATUSES = {"active", "removed", "evicted"}
 
     def __init__(self, store: SQLiteStore, event_bus: EventBus,
                  memory: MemoryService, registry: ComponentRegistry) -> None:
@@ -129,33 +141,85 @@ class WorkingMemoryService:
             )
         return WorkingContext(**context)
 
-    def add_text(self, context_id: str, content: str, source: str,
-                 priority: float = 0.5, metadata: dict[str, Any] | None = None) -> WorkingItem:
+    def add_text(
+        self, context_id: str, content: str, source: str, priority: float = 0.5,
+        metadata: dict[str, Any] | None = None, operation_id: str | None = None,
+    ) -> WorkingItem:
         content, source = content.strip(), source.strip()
         if not content or not source:
             raise ValueError("Текст и источник обязательны")
+        if metadata is not None and not isinstance(metadata, dict):
+            raise ValueError("Метаданные рабочего элемента должны быть словарём")
         self._validate_priority(priority)
-        item = self.store.create_working_item(
-            str(uuid4()), context_id, "text", content, source, None,
-            priority, metadata or {},
+        operation_id = operation_id or str(uuid4())
+        item_id = str(uuid4())
+        event = SystemEvent.create(
+            "working_memory.item_added", "working_memory.service",
+            "Text added to working memory",
+            {"context_id": context_id, "item_id": item_id, "item_type": "text",
+             "operation_id": operation_id},
         )
-        self._emit("working_memory.item_added", "working_memory.service",
-                   "Text added to working memory", {"context_id": context_id, "item_id": item["item_id"], "item_type": "text"})
-        return WorkingItem(**item)
+        try:
+            row, applied, audit = self.store.create_working_item(
+                item_id, context_id, "text", content, source, None,
+                priority, metadata or {}, operation_id, event.event_id, event.occurred_at,
+            )
+        except ValueError as exc:
+            if str(exc) == "working item add idempotency conflict":
+                raise WorkingMemoryIdempotencyConflictError(str(exc)) from exc
+            if "Рабочая память заполнена" in str(exc):
+                raise WorkingMemoryCapacityError(str(exc)) from exc
+            raise
+        if applied:
+            data = dict(event.data)
+            data["evicted_item_id"] = audit["evicted_item_id"]
+            data["capacity_decision"] = audit["decision"]
+            self.event_bus.publish(SystemEvent(
+                event.event_id, event.event_type, event.source_id, event.message,
+                event.occurred_at, data,
+            ))
+        return WorkingItem(**row)
 
-    def add_memory_reference(self, context_id: str, memory_id: str,
-                             priority: float = 0.5) -> WorkingItem:
+    def add_memory_reference(
+        self, context_id: str, memory_id: str, priority: float = 0.5,
+        operation_id: str | None = None,
+    ) -> WorkingItem:
         self._validate_priority(priority)
         memory = self.memory.get(memory_id)
-        item = self.store.create_working_item(
-            str(uuid4()), context_id, "memory_reference", memory.content,
-            f"memory:{memory.source}", memory_id, priority,
-            {"memory_type": memory.memory_type, "memory_created_at": memory.created_at},
+        source = f"memory:{memory.source}"
+        operation_id = operation_id or str(uuid4())
+        item_id = str(uuid4())
+        event = SystemEvent.create(
+            "working_memory.memory_referenced", "working_memory.service",
+            "Long-term memory referenced in working context",
+            {"context_id": context_id, "item_id": item_id, "memory_id": memory_id,
+             "operation_id": operation_id},
         )
-        self._emit("working_memory.memory_referenced", "working_memory.service",
-                   "Long-term memory referenced in working context",
-                   {"context_id": context_id, "item_id": item["item_id"], "memory_id": memory_id})
-        return WorkingItem(**item)
+        try:
+            row, applied, audit = self.store.create_working_item(
+                item_id, context_id, "memory_reference", memory.content, source, memory_id,
+                priority,
+                {"memory_type": memory.memory_type, "memory_created_at": memory.created_at},
+                operation_id, event.event_id, event.occurred_at,
+            )
+        except ValueError as exc:
+            if str(exc) == "working item add idempotency conflict":
+                raise WorkingMemoryIdempotencyConflictError(str(exc)) from exc
+            if "Рабочая память заполнена" in str(exc):
+                raise WorkingMemoryCapacityError(str(exc)) from exc
+            raise
+        if applied:
+            data = dict(event.data)
+            data["evicted_item_id"] = audit["evicted_item_id"]
+            data["capacity_decision"] = audit["decision"]
+            self.event_bus.publish(SystemEvent(
+                event.event_id, event.event_type, event.source_id, event.message,
+                event.occurred_at, data,
+            ))
+        return WorkingItem(**row)
+
+    def add_operations(self, context_id: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
+        return self.store.list_working_item_add_audit(context_id, limit)
 
     def list_items(self, context_id: str, status: str | None = None) -> list[WorkingItem]:
         return [WorkingItem(**row) for row in self.store.list_working_items(context_id, status)]
