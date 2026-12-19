@@ -1901,9 +1901,43 @@ class SQLiteStore:
         if row is None: raise KeyError(context_id)
         return dict(row)
 
+    def get_current_working_context(self) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._connection.execute(
+                """SELECT c.* FROM working_memory_state s
+                   JOIN working_contexts c ON c.context_id=s.current_context_id
+                   WHERE s.singleton_id=1"""
+            ).fetchone()
+        return dict(row) if row is not None else None
+
+    def select_current_working_context(self, context_id: str | None) -> dict[str, Any] | None:
+        with self._lock, self._connection:
+            if context_id is not None:
+                row = self._connection.execute(
+                    "SELECT * FROM working_contexts WHERE context_id=?", (context_id,)
+                ).fetchone()
+                if row is None:
+                    raise KeyError(context_id)
+                if row["status"] != "active":
+                    raise ValueError("Текущим можно выбрать только активный контекст")
+            self._connection.execute(
+                "UPDATE working_memory_state SET current_context_id=? WHERE singleton_id=1",
+                (context_id,),
+            )
+            if context_id is None:
+                return None
+            return dict(self._connection.execute(
+                "SELECT * FROM working_contexts WHERE context_id=?", (context_id,)
+            ).fetchone())
+
     def update_working_context_status(self, context_id: str, status: str) -> dict[str, Any]:
         from datetime import datetime, timezone
         with self._lock, self._connection:
+            if status != "active":
+                self._connection.execute(
+                    """UPDATE working_memory_state SET current_context_id=NULL
+                       WHERE singleton_id=1 AND current_context_id=?""", (context_id,)
+                )
             cursor = self._connection.execute("UPDATE working_contexts SET status=?,updated_at=? WHERE context_id=?",
                 (status, datetime.now(timezone.utc).isoformat(), context_id))
             if cursor.rowcount != 1: raise KeyError(context_id)
@@ -1948,18 +1982,128 @@ class SQLiteStore:
         return self._working_item_from_row(row)
 
     def focus_working_item(self, item_id: str) -> dict[str, Any]:
-        from datetime import datetime, timezone
-        now = datetime.now(timezone.utc).isoformat()
         with self._lock, self._connection:
             row = self._connection.execute("SELECT * FROM working_items WHERE item_id=?", (item_id,)).fetchone()
             if row is None: raise KeyError(item_id)
             context = self._connection.execute("SELECT status FROM working_contexts WHERE context_id=?", (row["context_id"],)).fetchone()
             if row["status"] != "active" or context["status"] != "active":
                 raise ValueError("Фокус можно установить только на элемент активного контекста")
-            self._connection.execute("UPDATE working_items SET focused=0,updated_at=? WHERE context_id=?", (now, row["context_id"]))
-            self._connection.execute("UPDATE working_items SET focused=1,updated_at=? WHERE item_id=?", (now, item_id))
+            self._connection.execute(
+                "UPDATE working_items SET focused=0,focus_source=NULL WHERE context_id=?",
+                (row["context_id"],),
+            )
+            self._connection.execute(
+                "UPDATE working_items SET focused=1,focus_source='manual' WHERE item_id=?",
+                (item_id,),
+            )
             result = self._connection.execute("SELECT * FROM working_items WHERE item_id=?", (item_id,)).fetchone()
         return self._working_item_from_row(result)
+
+    def clear_working_item_focus(self, context_id: str) -> dict[str, Any] | None:
+        with self._lock, self._connection:
+            row = self._connection.execute(
+                "SELECT * FROM working_items WHERE context_id=? AND focused=1", (context_id,)
+            ).fetchone()
+            if row is None:
+                return None
+            self._connection.execute(
+                "UPDATE working_items SET focused=0,focus_source=NULL WHERE context_id=? AND focused=1",
+                (context_id,),
+            )
+            return self._working_item_from_row(row)
+
+    def apply_attention_decision(
+        self, decision_id: str, context_id: str, selected_item_id: str | None,
+        decision_source: str, reason: str, candidates_json: str, occurred_at: str,
+    ) -> dict[str, Any]:
+        if decision_source not in {"explicit_recompute", "state_change"}:
+            raise ValueError("Недопустимый источник решения внимания")
+        with self._lock, self._connection:
+            state = self._connection.execute(
+                "SELECT current_context_id FROM working_memory_state WHERE singleton_id=1"
+            ).fetchone()
+            if state is None or state["current_context_id"] != context_id:
+                raise ValueError("AttentionService может работать только с выбранным текущим контекстом")
+            context = self._connection.execute(
+                "SELECT status FROM working_contexts WHERE context_id=?", (context_id,)
+            ).fetchone()
+            if context is None:
+                raise KeyError(context_id)
+            if context["status"] != "active":
+                raise ValueError("Текущий контекст больше не активен")
+            current = self._connection.execute(
+                "SELECT item_id,focus_source FROM working_items WHERE context_id=? AND focused=1",
+                (context_id,),
+            ).fetchone()
+            actual_reason = reason
+            if current is not None and current["focus_source"] in {"manual", "legacy"}:
+                if selected_item_id != current["item_id"]:
+                    selected_item_id = current["item_id"]
+                    actual_reason = (
+                        "manual_override_preserved"
+                        if current["focus_source"] == "manual"
+                        else "legacy_focus_protected"
+                    )
+            else:
+                if current is not None and current["item_id"] != selected_item_id:
+                    self._connection.execute(
+                        "UPDATE working_items SET focused=0,focus_source=NULL WHERE item_id=?",
+                        (current["item_id"],),
+                    )
+                if selected_item_id is not None:
+                    candidate = self._connection.execute(
+                        """SELECT item_id FROM working_items
+                           WHERE item_id=? AND context_id=? AND status='active'""",
+                        (selected_item_id, context_id),
+                    ).fetchone()
+                    if candidate is None:
+                        raise ValueError("Выбранный элемент больше не является активным кандидатом")
+                    if current is None or current["item_id"] != selected_item_id:
+                        self._connection.execute(
+                            """UPDATE working_items SET focused=1,focus_source='automatic'
+                               WHERE item_id=?""", (selected_item_id,)
+                        )
+            cursor = self._connection.execute(
+                """INSERT INTO attention_decisions(
+                       decision_id,context_id,selected_item_id,decision_source,reason,candidates_json,occurred_at
+                   ) VALUES(?,?,?,?,?,?,?)""",
+                (decision_id, context_id, selected_item_id, decision_source, actual_reason,
+                 candidates_json, occurred_at),
+            )
+            selected = self._connection.execute(
+                "SELECT focus_source FROM working_items WHERE item_id=?",
+                (selected_item_id,),
+            ).fetchone() if selected_item_id else None
+            return {
+                "decision_id": decision_id,
+                "context_id": context_id,
+                "selected_item_id": selected_item_id,
+                "focus_source": selected["focus_source"] if selected else None,
+                "reason": actual_reason,
+                "focus_changed": bool(
+                    (current["item_id"] if current else None) != selected_item_id
+                ),
+                "occurred_at": occurred_at,
+            }
+
+    def list_attention_decisions(
+        self, context_id: str | None = None, limit: int = 100
+    ) -> list[dict[str, Any]]:
+        if not isinstance(limit, int) or limit < 1 or limit > 1000:
+            raise ValueError("Лимит должен быть целым числом от 1 до 1000")
+        query = "SELECT * FROM attention_decisions"
+        params: tuple[Any, ...] = ()
+        if context_id is not None:
+            query += " WHERE context_id=?"
+            params = (context_id,)
+        query += " ORDER BY occurred_at DESC, decision_id DESC LIMIT ?"
+        params += (limit,)
+        with self._lock:
+            rows = self._connection.execute(query, params).fetchall()
+        return [
+            {**dict(row), "candidates": json.loads(row["candidates_json"])}
+            for row in rows
+        ]
 
     def update_working_item_priority(self, item_id: str, priority: float) -> dict[str, Any]:
         from datetime import datetime, timezone
@@ -1975,7 +2119,7 @@ class SQLiteStore:
     def remove_working_item(self, item_id: str) -> dict[str, Any]:
         from datetime import datetime, timezone
         with self._lock, self._connection:
-            cursor = self._connection.execute("UPDATE working_items SET status='removed',focused=0,updated_at=? WHERE item_id=? AND status='active'",
+            cursor = self._connection.execute("UPDATE working_items SET status='removed',focused=0,focus_source=NULL,updated_at=? WHERE item_id=? AND status='active'",
                 (datetime.now(timezone.utc).isoformat(), item_id))
             if cursor.rowcount != 1:
                 if self._connection.execute("SELECT 1 FROM working_items WHERE item_id=?", (item_id,)).fetchone() is None: raise KeyError(item_id)
