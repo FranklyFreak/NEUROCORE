@@ -165,11 +165,52 @@ class CognitiveContextBuilder:
                                 "status": goal.status,
                             }
 
-        memories = self.runtime.memory.search(query, limit=self.memory_limit) if query else []
+        lexical_memories = self.runtime.memory.search(
+            query, limit=self.memory_limit
+        ) if query else []
+        ranked: dict[str, dict[str, Any]] = {}
+        for memory in lexical_memories:
+            ranked[memory.memory_id] = {
+                "memory": memory,
+                "methods": ["lexical"],
+                "semantic_score": None,
+            }
+
+        retrieval_diagnostics = {
+            "lexical": "completed" if query else "skipped_empty_query",
+            "semantic": "not_loaded",
+        }
+        semantic_provider = getattr(self.runtime.semantic_memory, "provider", None)
+        if query and bool(getattr(semantic_provider, "is_loaded", False)):
+            try:
+                semantic_hits = self.runtime.semantic_memory.search(
+                    query, limit=self.memory_limit, update_index=False,
+                )
+                retrieval_diagnostics["semantic"] = "completed"
+                for hit in semantic_hits:
+                    memory = hit.memory
+                    entry = ranked.get(memory.memory_id)
+                    if entry is None:
+                        ranked[memory.memory_id] = {
+                            "memory": memory,
+                            "methods": ["semantic"],
+                            "semantic_score": float(hit.score),
+                        }
+                    else:
+                        entry["methods"].append("semantic")
+                        entry["semantic_score"] = float(hit.score)
+            except Exception as exc:
+                # A stale/unavailable vector index must not take down ordinary chat.
+                retrieval_diagnostics["semantic"] = (
+                    f"unavailable: {type(exc).__name__}: {str(exc)[:240]}"
+                )
+
+        memories = [entry["memory"] for entry in ranked.values()]
         retrieved: list[dict[str, Any]] = []
         associations: list[dict[str, Any]] = []
         seen_links: set[str] = set()
-        for memory in memories:
+        for memory in memories[: self.memory_limit * 2]:
+            entry = ranked[memory.memory_id]
             retrieved.append({
                 "memory_id": memory.memory_id,
                 "memory_type": memory.memory_type,
@@ -177,6 +218,8 @@ class CognitiveContextBuilder:
                 "source": memory.source,
                 "created_at": memory.created_at,
                 "tags": list(memory.tags),
+                "retrieval_methods": entry["methods"],
+                "semantic_score": entry["semantic_score"],
             })
             for link in self.runtime.memory.links(memory.memory_id):
                 if link.link_id in seen_links or len(associations) >= self.association_limit:
