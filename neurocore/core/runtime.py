@@ -128,14 +128,28 @@ class NeuroCore:
             dependencies=("llm.ollama_provider", "llm.cognitive_context_builder"),
         ),
         ComponentDescriptor(
+            component_id="llm.conversation_service", name="Conversation LLM Service", area="Agent Interaction",
+            component_type="service", description="Generates dialogue responses with bounded read-only cognitive context and no tools.",
+            dependencies=("llm.ollama_provider", "llm.cognitive_context_builder"),
+        ),
+        ComponentDescriptor(
+            component_id="llm.agent_proposal_service", name="Agent Proposal LLM Service", area="Agent Interaction",
+            component_type="service", description="Generates structured action proposals; it cannot execute tools or persist changes.",
+            dependencies=("llm.ollama_provider", "llm.cognitive_context_builder"),
+        ),
+        ComponentDescriptor(
             component_id="conversation.service", name="Chronicle Conversation", area="Agent Interaction",
             component_type="service", description="Maintains bounded dialogue history separate from cognitive memory; read-only in 0.9.5-A.",
-            dependencies=("llm.llm_service", "llm.cognitive_context_builder", "core.event_bus"),
+            dependencies=("llm.conversation_service", "core.event_bus"),
         ),
         ComponentDescriptor(
             component_id="agent.controller", name="Agent Controller", area="Agent Interaction",
             component_type="service", description="Validates Chronicle action proposals and dispatches explicitly approved allowlisted actions through Runtime services.",
-            dependencies=("conversation.service", "llm.llm_service", "core.event_bus"),
+            dependencies=(
+                "conversation.service", "llm.agent_proposal_service", "goals.goal_service",
+                "tasks.task_service", "working_memory.service", "memory.memory_service",
+                "knowledge.concept_service", "attention.attention_service", "core.event_bus",
+            ),
         ),
         ComponentDescriptor(
             component_id="cognition.cycle_service", name="Cognitive Cycle Service", area="Cognition",
