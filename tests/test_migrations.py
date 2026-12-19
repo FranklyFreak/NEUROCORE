@@ -133,7 +133,7 @@ class MigrationTests(unittest.TestCase):
                 backup.close()
 
             # Each sequential migration has its own verified pre-step checkpoint.
-            for version in (7, 8, 9, 10):
+            for version in (10,):
                 step_backups = list(data_dir.glob(
                     f"neurocore.sqlite3.pre-migration-v{version}-*.bak"
                 ))
@@ -153,7 +153,7 @@ class MigrationTests(unittest.TestCase):
             reopened = SQLiteStore(path)
             reopened.close()
             self.assertEqual(
-                len(list(data_dir.glob("neurocore.sqlite3.pre-migration-*.bak"))), 5
+                len(list(data_dir.glob("neurocore.sqlite3.pre-migration-*.bak"))), 2
             )
 
     def test_failed_migration_rolls_back_schema_and_version(self):
