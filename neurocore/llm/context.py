@@ -7,6 +7,8 @@ from typing import Any
 
 @dataclass(frozen=True)
 class ContextSnapshot:
+    system_identity: dict[str, Any]
+    system_state: dict[str, Any]
     current_context: dict[str, Any] | None
     working_items: tuple[dict[str, Any], ...]
     task: dict[str, Any] | None
@@ -16,6 +18,8 @@ class ContextSnapshot:
 
     def to_dict(self) -> dict[str, Any]:
         return {
+            "system_identity": self.system_identity,
+            "system_state": self.system_state,
             "current_context": self.current_context,
             "working_items": list(self.working_items),
             "task": self.task,
@@ -55,6 +59,56 @@ class CognitiveContextBuilder:
     def build(self, query: str) -> ContextSnapshot:
         query = query.strip()
         current = self.runtime.working_memory.get_current_context()
+        from neurocore import __version__
+        provider = getattr(self.runtime, "chronicle_provider", None)
+        provider_config = getattr(provider, "config", None)
+        model_tag = getattr(provider_config, "model", None) or None
+        system_identity = {
+            "platform": "NEUROCORE",
+            "platform_version": __version__,
+            "agent_name": "Хроника",
+            "agent_role": "виртуальный когнитивный агент, работающий внутри NEUROCORE",
+            "model_tag": model_tag,
+            "identity_rules": [
+                "Хроника — имя агента, а не название языковой модели.",
+                "NEUROCORE — когнитивная платформа, а не имя агента.",
+                "model_tag — технический идентификатор подключённой модели, а не имя агента.",
+                "Версия платформы из system_identity является актуальной; старые записи памяти могут описывать прошлые версии.",
+            ],
+        }
+        active_contexts = self.runtime.working_memory.list_contexts("active")[:10]
+        active_goals = self.runtime.goals.list_goals(status="active", limit=10)
+        recent_tasks = self.runtime.tasks.list_tasks(limit=20)
+        open_tasks = [task for task in recent_tasks if task.status in {"pending", "active", "paused"}][:10]
+        concepts = self.runtime.knowledge.list_concepts(limit=20)
+        components = self.runtime.registry.all()
+        system_state = {
+            "active_contexts": [
+                {"context_id": item.context_id, "name": self._clip(item.name),
+                 "capacity": item.capacity, "task_id": item.task_id}
+                for item in active_contexts
+            ],
+            "active_goals": [
+                {"goal_id": item.goal_id, "title": self._clip(item.title),
+                 "status": item.status, "parent_goal_id": item.parent_goal_id}
+                for item in active_goals
+            ],
+            "open_tasks": [
+                {"task_id": item.task_id, "title": self._clip(item.title),
+                 "status": item.status, "priority": item.priority, "goal_id": item.goal_id}
+                for item in open_tasks
+            ],
+            "registered_concepts": [
+                {"concept_id": item.concept_id, "canonical_name": self._clip(item.canonical_name),
+                 "description": self._clip(item.description), "source": item.source}
+                for item in concepts
+            ],
+            "registered_components": [
+                {"component_id": item.component_id, "name": self._clip(item.name),
+                 "area": item.area, "component_type": item.component_type}
+                for item in components[:60]
+            ],
+        }
         context_data = None
         working_items: list[dict[str, Any]] = []
         task_data = None
@@ -139,6 +193,8 @@ class CognitiveContextBuilder:
                 })
 
         return ContextSnapshot(
+            system_identity=system_identity,
+            system_state=system_state,
             current_context=context_data,
             working_items=tuple(working_items),
             task=task_data,
