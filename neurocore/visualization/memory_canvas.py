@@ -20,6 +20,8 @@ class MemoryGraphCanvas:
         self._nodes = scene.visuals.Markers(parent=self.view.scene)
         self._labels = scene.visuals.Text("", parent=self.view.scene, color="#dce8ff",
                                           font_size=9, anchor_x="center", anchor_y="bottom")
+        self._edge_labels = scene.visuals.Text("", parent=self.view.scene, color="#aabbd4",
+                                               font_size=8, anchor_x="center", anchor_y="center")
 
     @property
     def widget(self):
@@ -29,14 +31,25 @@ class MemoryGraphCanvas:
         selected_ids = selected_ids or set()
         positions = {node.memory_id: node.position for node in snapshot.nodes}
         edge_positions = []
+        edge_label_positions = []
+        edge_label_text = []
         for edge in snapshot.edges:
             if edge.source_id in positions and edge.target_id in positions:
-                edge_positions.extend((positions[edge.source_id], positions[edge.target_id]))
+                source = np.asarray(positions[edge.source_id], dtype=np.float32)
+                target = np.asarray(positions[edge.target_id], dtype=np.float32)
+                edge_positions.extend((source, target))
+                edge_label_positions.append((source + target) / 2.0)
+                edge_label_text.append(edge.relation_kind)
         if edge_positions:
             self._edges.set_data(pos=np.asarray(edge_positions, dtype=np.float32),
                                  color=(0.45, 0.62, 0.82, 0.7), width=1.7)
         else:
             self._edges.set_data(pos=np.empty((0, 3), dtype=np.float32))
+        if edge_label_text:
+            self._edge_labels.text = edge_label_text
+            self._edge_labels.pos = np.asarray(edge_label_positions, dtype=np.float32)
+        else:
+            self._edge_labels.text = ""
         if snapshot.nodes:
             coords = np.asarray([node.position for node in snapshot.nodes], dtype=np.float32)
             colors, sizes = [], []
