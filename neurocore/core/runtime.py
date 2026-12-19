@@ -127,6 +127,11 @@ class NeuroCore:
             dependencies=("llm.ollama_provider", "llm.cognitive_context_builder"),
         ),
         ComponentDescriptor(
+            component_id="conversation.service", name="Chronicle Conversation", area="Agent Interaction",
+            component_type="service", description="Maintains bounded dialogue history separate from cognitive memory; read-only in 0.9.5-A.",
+            dependencies=("llm.llm_service", "llm.cognitive_context_builder", "core.event_bus"),
+        ),
+        ComponentDescriptor(
             component_id="cognition.cycle_service", name="Cognitive Cycle Service", area="Cognition",
             component_type="service", description="Runs bounded explicit reflection cycles; scheduler is stopped until explicit start.",
             dependencies=("llm.llm_service", "core.event_bus"),
