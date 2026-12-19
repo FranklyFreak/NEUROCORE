@@ -1336,6 +1336,198 @@ class SQLiteStore:
         )
 
     @staticmethod
+    def _goal_from_row(row: sqlite3.Row) -> dict[str, Any]:
+        item = dict(row)
+        item["metadata"] = json.loads(item.pop("metadata_json"))
+        return item
+
+    def create_goal(self, goal_id: str, title: str, description: str,
+                    desired_outcome: str, parent_goal_id: str | None,
+                    source: str, metadata: dict[str, Any]) -> dict[str, Any]:
+        from datetime import datetime, timezone
+        now = datetime.now(timezone.utc).isoformat()
+        with self._lock, self._connection:
+            self._connection.execute(
+                """INSERT INTO goals(
+                    goal_id,title,description,desired_outcome,status,parent_goal_id,
+                    source,created_at,updated_at,metadata_json
+                ) VALUES(?,?,?,?, 'pending', ?,?,?,?,?)""",
+                (goal_id, title, description, desired_outcome, parent_goal_id,
+                 source, now, now, json.dumps(metadata, ensure_ascii=False, sort_keys=True)),
+            )
+            row = self._connection.execute(
+                "SELECT * FROM goals WHERE goal_id=?", (goal_id,)
+            ).fetchone()
+        return self._goal_from_row(row)
+
+    def get_goal(self, goal_id: str) -> dict[str, Any]:
+        with self._lock:
+            row = self._connection.execute(
+                "SELECT * FROM goals WHERE goal_id=?", (goal_id,)
+            ).fetchone()
+        if row is None:
+            raise KeyError(goal_id)
+        return self._goal_from_row(row)
+
+    def list_goals(self, status: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
+        if limit < 1:
+            raise ValueError("limit must be positive")
+        query = "SELECT * FROM goals"
+        params: tuple[Any, ...] = ()
+        if status is not None:
+            query += " WHERE status=?"
+            params = (status,)
+        query += (
+            " ORDER BY CASE status WHEN 'active' THEN 0 WHEN 'paused' THEN 1 "
+            "WHEN 'pending' THEN 2 ELSE 3 END, created_at, goal_id LIMIT ?"
+        )
+        params += (limit,)
+        with self._lock:
+            rows = self._connection.execute(query, params).fetchall()
+        return [self._goal_from_row(row) for row in rows]
+
+    def goal_children(self, goal_id: str) -> list[dict[str, Any]]:
+        self.get_goal(goal_id)
+        with self._lock:
+            rows = self._connection.execute(
+                "SELECT * FROM goals WHERE parent_goal_id=? ORDER BY created_at,goal_id",
+                (goal_id,),
+            ).fetchall()
+        return [self._goal_from_row(row) for row in rows]
+
+    def update_goal(self, goal_id: str, title: str, description: str,
+                    desired_outcome: str, metadata: dict[str, Any]) -> dict[str, Any]:
+        from datetime import datetime, timezone
+        with self._lock, self._connection:
+            row = self._connection.execute(
+                "SELECT status FROM goals WHERE goal_id=?", (goal_id,)
+            ).fetchone()
+            if row is None:
+                raise KeyError(goal_id)
+            if row["status"] in {"completed", "cancelled"}:
+                raise ValueError("Terminal goals cannot be edited")
+            self._connection.execute(
+                """UPDATE goals SET title=?,description=?,desired_outcome=?,
+                   metadata_json=?,updated_at=? WHERE goal_id=?""",
+                (title, description, desired_outcome,
+                 json.dumps(metadata, ensure_ascii=False, sort_keys=True),
+                 datetime.now(timezone.utc).isoformat(), goal_id),
+            )
+            updated = self._connection.execute(
+                "SELECT * FROM goals WHERE goal_id=?", (goal_id,)
+            ).fetchone()
+        return self._goal_from_row(updated)
+
+    def transition_goal(self, goal_id: str, expected_status: str, new_status: str,
+                        actor: str, rationale: str, operation_id: str,
+                        audit_id: str) -> tuple[dict[str, Any], bool]:
+        from datetime import datetime, timezone
+        payload = (goal_id, expected_status, new_status, actor, rationale)
+        with self._lock:
+            self._connection.execute("BEGIN IMMEDIATE")
+            try:
+                previous = self._connection.execute(
+                    "SELECT * FROM goal_status_audit WHERE operation_id=?",
+                    (operation_id,),
+                ).fetchone()
+                if previous is not None:
+                    recorded = (
+                        previous["goal_id"], previous["previous_status"],
+                        previous["new_status"], previous["actor"], previous["rationale"],
+                    )
+                    if recorded != payload:
+                        raise ValueError("goal transition idempotency conflict")
+                    goal = self._connection.execute(
+                        "SELECT * FROM goals WHERE goal_id=?", (goal_id,)
+                    ).fetchone()
+                    if goal is None:
+                        raise KeyError(goal_id)
+                    self._connection.commit()
+                    return self._goal_from_row(goal), False
+
+                current = self._connection.execute(
+                    "SELECT status FROM goals WHERE goal_id=?", (goal_id,)
+                ).fetchone()
+                if current is None:
+                    raise KeyError(goal_id)
+                if current["status"] != expected_status:
+                    raise ValueError("stale goal status")
+                now = datetime.now(timezone.utc).isoformat()
+                cursor = self._connection.execute(
+                    """UPDATE goals SET status=?,updated_at=?,
+                       started_at=CASE WHEN ?='active' THEN COALESCE(started_at, ?) ELSE started_at END,
+                       finished_at=CASE WHEN ? IN ('completed','cancelled') THEN ? ELSE finished_at END
+                       WHERE goal_id=? AND status=?""",
+                    (new_status, now, new_status, now, new_status, now,
+                     goal_id, expected_status),
+                )
+                if cursor.rowcount != 1:
+                    raise ValueError("stale goal status")
+                self._connection.execute(
+                    """INSERT INTO goal_status_audit(
+                        audit_id,operation_id,goal_id,previous_status,new_status,
+                        actor,rationale,occurred_at
+                    ) VALUES(?,?,?,?,?,?,?,?)""",
+                    (audit_id, operation_id, goal_id, expected_status, new_status,
+                     actor, rationale, now),
+                )
+                goal = self._connection.execute(
+                    "SELECT * FROM goals WHERE goal_id=?", (goal_id,)
+                ).fetchone()
+                self._connection.commit()
+                return self._goal_from_row(goal), True
+            except Exception:
+                self._connection.rollback()
+                raise
+
+    def goal_status_audit(self, goal_id: str) -> list[dict[str, Any]]:
+        self.get_goal(goal_id)
+        with self._lock:
+            rows = self._connection.execute(
+                "SELECT * FROM goal_status_audit WHERE goal_id=? ORDER BY occurred_at,audit_id",
+                (goal_id,),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def assign_task_goal(self, task_id: str, goal_id: str, source: str) -> dict[str, Any]:
+        from datetime import datetime, timezone
+        now = datetime.now(timezone.utc).isoformat()
+        with self._lock, self._connection:
+            goal = self._connection.execute(
+                "SELECT status FROM goals WHERE goal_id=?", (goal_id,)
+            ).fetchone()
+            if goal is None:
+                raise KeyError(goal_id)
+            if goal["status"] in {"completed", "cancelled"}:
+                raise ValueError("Cannot assign a task to a terminal goal")
+            cursor = self._connection.execute(
+                """UPDATE tasks SET goal_id=?,goal_link_source=?,goal_linked_at=?,updated_at=?
+                   WHERE task_id=?""",
+                (goal_id, source, now, now, task_id),
+            )
+            if cursor.rowcount != 1:
+                raise KeyError(task_id)
+            row = self._connection.execute(
+                "SELECT * FROM tasks WHERE task_id=?", (task_id,)
+            ).fetchone()
+        return self._task_from_row(row)
+
+    def unassign_task_goal(self, task_id: str) -> dict[str, Any]:
+        from datetime import datetime, timezone
+        with self._lock, self._connection:
+            cursor = self._connection.execute(
+                """UPDATE tasks SET goal_id=NULL,goal_link_source=NULL,
+                   goal_linked_at=NULL,updated_at=? WHERE task_id=?""",
+                (datetime.now(timezone.utc).isoformat(), task_id),
+            )
+            if cursor.rowcount != 1:
+                raise KeyError(task_id)
+            row = self._connection.execute(
+                "SELECT * FROM tasks WHERE task_id=?", (task_id,)
+            ).fetchone()
+        return self._task_from_row(row)
+
+    @staticmethod
     def _task_from_row(row: sqlite3.Row) -> dict[str, Any]:
         item = dict(row)
         item["metadata"] = json.loads(item.pop("metadata_json"))
