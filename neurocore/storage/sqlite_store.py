@@ -12,7 +12,7 @@ from neurocore.core.events import SystemEvent
 
 
 class SQLiteStore:
-    SCHEMA_VERSION = 14
+    SCHEMA_VERSION = 15
 
     def __init__(self, database_path: Path) -> None:
         self.database_path = Path(database_path)
@@ -309,6 +309,7 @@ class SQLiteStore:
             12: self._migrate_11_to_12,
             13: self._migrate_12_to_13,
             14: self._migrate_13_to_14,
+            15: self._migrate_14_to_15,
         }
         row = self._connection.execute(
             "SELECT value FROM metadata WHERE key='schema_version'"
@@ -919,6 +920,63 @@ class SQLiteStore:
             "INSERT INTO schema_migrations(version, applied_at, description) VALUES(14, ?, ?)",
             (datetime.now(timezone.utc).isoformat(),
              "Add audited, idempotent capacity eviction to working memory"),
+        )
+
+    def _migrate_14_to_15(self) -> None:
+        """Track explicit association-use evidence without changing link strength."""
+        from datetime import datetime, timezone
+
+        self._connection.execute(
+            "ALTER TABLE memory_links ADD COLUMN confirmed_use_count "
+            "INTEGER NOT NULL DEFAULT 0 CHECK(confirmed_use_count >= 0)"
+        )
+        self._connection.execute(
+            "ALTER TABLE memory_links ADD COLUMN last_confirmed_use_at TEXT"
+        )
+        self._connection.execute(
+            """CREATE TABLE association_usage_events (
+                event_id TEXT PRIMARY KEY,
+                operation_id TEXT NOT NULL UNIQUE,
+                link_id TEXT NOT NULL REFERENCES memory_links(link_id) ON DELETE RESTRICT,
+                action TEXT NOT NULL CHECK(action='user_confirmed'),
+                actor TEXT NOT NULL CHECK(length(trim(actor))>0),
+                rationale TEXT NOT NULL CHECK(length(trim(rationale))>0),
+                payload_json TEXT NOT NULL,
+                occurred_at TEXT NOT NULL
+            )"""
+        )
+        self._connection.execute(
+            "CREATE INDEX idx_association_usage_link "
+            "ON association_usage_events(link_id,occurred_at DESC,event_id DESC)"
+        )
+        self._connection.execute(
+            """CREATE TRIGGER trg_association_usage_updates_summary
+               AFTER INSERT ON association_usage_events
+               BEGIN
+                   UPDATE memory_links
+                   SET confirmed_use_count=confirmed_use_count+1,
+                       last_confirmed_use_at=NEW.occurred_at
+                   WHERE link_id=NEW.link_id;
+               END"""
+        )
+        self._connection.execute(
+            """CREATE TRIGGER trg_association_usage_immutable_update
+               BEFORE UPDATE ON association_usage_events
+               BEGIN
+                   SELECT RAISE(ABORT, 'association usage events are append-only');
+               END"""
+        )
+        self._connection.execute(
+            """CREATE TRIGGER trg_association_usage_immutable_delete
+               BEFORE DELETE ON association_usage_events
+               BEGIN
+                   SELECT RAISE(ABORT, 'association usage events are append-only');
+               END"""
+        )
+        self._connection.execute(
+            "INSERT INTO schema_migrations(version, applied_at, description) VALUES(15, ?, ?)",
+            (datetime.now(timezone.utc).isoformat(),
+             "Add idempotent explicit association-use evidence and summary counters"),
         )
 
     def save_component(self, component: ComponentDescriptor) -> None:
