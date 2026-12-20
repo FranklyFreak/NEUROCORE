@@ -153,6 +153,8 @@ class AutonomyScheduler:
                 # The stop event remains authoritative if the plan was
                 # concurrently completed or already moved to a terminal state.
                 pass
+        elif plan_id is None:
+            self.runtime.execution_plans.cancel_proposal()
         self.runtime.emit(
             "autonomy.stop_requested", self.COMPONENT_ID,
             "Запрошена остановка автономной сессии после текущего действия",
@@ -185,6 +187,12 @@ class AutonomyScheduler:
         terminal_message = "Автономная сессия приостановлена"
         terminal_data: dict[str, Any] = {"session_id": session_id}
         try:
+            if self._stop_event.is_set():
+                self._set_state("stopped", reason="user_stop")
+                terminal_event = "autonomy.session_stopped"
+                terminal_message = "Автономная сессия остановлена пользователем"
+                terminal_data["reason"] = "user_stop"
+                return
             self._set_state("running")
             if plan_id is None:
                 plan = self.runtime.execution_plans.propose_with_chronicle(intent)
@@ -296,12 +304,25 @@ class AutonomyScheduler:
                 terminal_message = "Автономная сессия остановлена пользователем"
                 terminal_data["reason"] = "user_stop"
         except Exception as exc:
-            error = f"{type(exc).__name__}: {str(exc)[:800]}"
-            self._set_state("failed", error=error)
-            terminal_event = "autonomy.session_failed"
-            terminal_message = "Автономная сессия завершилась ошибкой"
-            terminal_data.update({"error": error, "plan_id": plan_id})
+            if self._stop_event.is_set():
+                self._set_state("stopped", reason="user_stop")
+                terminal_event = "autonomy.session_stopped"
+                terminal_message = "Автономная сессия остановлена пользователем"
+                terminal_data["reason"] = "user_stop"
+            else:
+                error = f"{type(exc).__name__}: {str(exc)[:800]}"
+                self._set_state("failed", error=error)
+                terminal_event = "autonomy.session_failed"
+                terminal_message = "Автономная сессия завершилась ошибкой"
+                terminal_data.update({"error": error, "plan_id": plan_id})
         finally:
+            if self._stop_event.is_set() and plan_id and self.runtime.operation_ledger.available:
+                try:
+                    pending_plan = self.runtime.operation_ledger.get_plan(plan_id)
+                    if pending_plan["status"] in {"draft", "active"}:
+                        self.runtime.operation_ledger.request_stop(plan_id)
+                except Exception:
+                    pass
             terminal_data.update(self.snapshot())
             self.runtime.emit(terminal_event, self.COMPONENT_ID, terminal_message, terminal_data)
             with self._lock:
