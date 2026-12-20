@@ -225,6 +225,28 @@ class OutcomeEvaluator:
                 return {"status": "verified" if valid else "failed",
                         "check": "memory_candidate_decision", "observed_status": observed.status,
                         "promoted_memory_id": observed.promoted_memory_id}
+            if action == "system.info":
+                observed = self.runtime.system_info.snapshot()
+                valid = isinstance(result, dict) and result.get("os") == observed.get("os")
+                return {"status": "verified" if valid else "failed", "check": "system_info_snapshot"}
+            if action == "json.parse":
+                observed = self.runtime.json_parser.parse(args["text"])
+                valid = result == observed
+                return {"status": "verified" if valid else "failed", "check": "json_parse_result"}
+            if action == "workspace.list":
+                observed = self.runtime.workspace.list_files(
+                    args.get("path", ""), limit=args.get("limit", 100),
+                )
+                valid = result == observed
+                return {"status": "verified" if valid else "failed", "check": "workspace_listing"}
+            if action == "workspace.read":
+                observed = self.runtime.workspace.read_text(args["path"])
+                valid = isinstance(result, dict) and result.get("content") == observed
+                return {"status": "verified" if valid else "failed", "check": "workspace_file_content"}
+            if action == "workspace.write":
+                observed = self.runtime.workspace.read_text(args["path"])
+                valid = observed == args["content"]
+                return {"status": "verified" if valid else "failed", "check": "workspace_file_written"}
         except Exception as exc:
             return {
                 "status": "failed", "check": "runtime_postcondition",
