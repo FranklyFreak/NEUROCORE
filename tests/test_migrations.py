@@ -1185,5 +1185,63 @@ class MigrationTests(unittest.TestCase):
             finally:
                 check.close()
 
+
+    def _create_schema17_database(self, data_dir):
+        with patch.object(SQLiteStore, "SCHEMA_VERSION", 17):
+            runtime = NeuroCore(data_dir)
+            memory = runtime.memory.create("semantic", "Память до миграции исполнительного контура", "test:migration")
+            runtime.close()
+        return data_dir / "neurocore.sqlite3", memory.memory_id
+
+    def test_schema17_to18_adds_execution_ledger_and_verified_backup(self):
+        with TemporaryDirectory() as temp:
+            data_dir = Path(temp)
+            path, memory_id = self._create_schema17_database(data_dir)
+            store = SQLiteStore(path)
+            try:
+                self.assertEqual(store._connection.execute(
+                    "SELECT value FROM metadata WHERE key='schema_version'"
+                ).fetchone()[0], "18")
+                self.assertEqual(store.get_memory(memory_id).content, "Память до миграции исполнительного контура")
+                self.assertEqual(store._connection.execute("SELECT COUNT(*) FROM execution_plans").fetchone()[0], 0)
+                self.assertEqual(store._connection.execute("SELECT COUNT(*) FROM execution_plan_steps").fetchone()[0], 0)
+                self.assertEqual(store._connection.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+                self.assertEqual(store._connection.execute("PRAGMA foreign_key_check").fetchall(), [])
+            finally:
+                store.close()
+            backups = list(data_dir.glob("neurocore.sqlite3.pre-migration-v17-*.bak"))
+            self.assertEqual(len(backups), 1)
+            backup = sqlite3.connect(backups[0])
+            try:
+                self.assertEqual(backup.execute("SELECT value FROM metadata WHERE key='schema_version'").fetchone()[0], "17")
+                self.assertIsNone(backup.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='execution_plans'"
+                ).fetchone())
+            finally:
+                backup.close()
+
+    def test_schema17_to18_failure_rolls_back_execution_ledger(self):
+        with TemporaryDirectory() as temp:
+            data_dir = Path(temp)
+            path, _memory_id = self._create_schema17_database(data_dir)
+            original = SQLiteStore._migrate_17_to_18
+
+            def fail_after_schema_change(store):
+                original(store)
+                raise RuntimeError("injected execution ledger migration failure")
+
+            with patch.object(SQLiteStore, "_migrate_17_to_18", fail_after_schema_change):
+                with self.assertRaisesRegex(RuntimeError, "injected execution ledger migration failure"):
+                    SQLiteStore(path)
+            check = sqlite3.connect(path)
+            try:
+                self.assertEqual(check.execute("SELECT value FROM metadata WHERE key='schema_version'").fetchone()[0], "17")
+                self.assertIsNone(check.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='execution_plans'"
+                ).fetchone())
+                self.assertEqual(check.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+            finally:
+                check.close()
+
 if __name__ == "__main__":
     unittest.main()
