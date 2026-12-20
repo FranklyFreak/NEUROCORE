@@ -148,5 +148,21 @@ class MemoryIntakeExtractionTests(unittest.TestCase):
         self.assertEqual(self.runtime.memory.list(memory_type="semantic", limit=100), [])
 
 
+
+    def test_intentions_and_emotional_states_are_not_promoted_as_factual_claims(self):
+        for text, message_id, object_value in (
+            ("Я планирую переехать в Ригу.", "intent-source", "Ригу"),
+            ("Я чувствую радость.", "emotion-source", "радость"),
+        ):
+            self.store_source(text, message_id)
+            provider = ExtractionProvider({
+                "claims": [self.claim(text, object_value, "state")]
+            })
+            self.runtime.agent_llm.provider = provider
+            self.assertEqual(
+                self.runtime.memory_intake.extract_with_chronicle(text, message_id=message_id),
+                (),
+            )
+
 if __name__ == "__main__":
     unittest.main()
