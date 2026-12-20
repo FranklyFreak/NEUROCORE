@@ -86,8 +86,11 @@ class KnowledgeService:
         })
         return link
 
-    def memory_links(self, concept_id: str | None = None) -> list[MemoryConceptLink]:
-        return self.store.memory_concept_links(concept_id)
+    def memory_links(
+        self, concept_id: str | None = None, *, memory_ids: list[str] | None = None,
+        limit: int = 1000,
+    ) -> list[MemoryConceptLink]:
+        return self.store.memory_concept_links(concept_id, memory_ids, limit)
 
     def relate(self, source_concept_id: str, target_concept_id: str, relation_type: str,
                rationale: str, source: str) -> ConceptRelation:
