@@ -1090,6 +1090,8 @@ class SQLiteStore:
             if row is None:
                 raise KeyError(candidate_id)
             if row["status"] == "accepted":
+                if decision != "accepted":
+                    raise ValueError("Accepted dialogue memory candidate is terminal")
                 memory_row = self._connection.execute(
                     "SELECT * FROM memories WHERE memory_id=?",
                     (row["promoted_memory_id"],),
