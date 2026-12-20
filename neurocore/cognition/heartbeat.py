@@ -33,6 +33,7 @@ class HeartbeatService:
         self._idle_cycle_consumed = False
         self._last_plan_id: str | None = None
         self._last_error: str | None = None
+        self._last_activity_event_at = 0.0
 
     def snapshot(self) -> dict[str, Any]:
         with self._lock:
@@ -97,17 +98,22 @@ class HeartbeatService:
 
     def notify_activity(self) -> None:
         """Call on real user interaction; activity preempts unattended execution."""
+        now = time.monotonic()
         with self._lock:
-            self._last_activity = time.monotonic()
+            self._last_activity = now
             self._idle_cycle_consumed = False
             active = self.runtime.autonomy_scheduler.is_active
+            should_log = now - self._last_activity_event_at >= 30.0 or active
+            if should_log:
+                self._last_activity_event_at = now
             self._wake.set()
         if active:
             self.runtime.autonomy_scheduler.request_stop()
-        self.runtime.emit(
-            "heartbeat.user_activity", self.COMPONENT_ID,
-            "Обнаружена активность пользователя; автономный запуск отложен",
-        )
+        if should_log:
+            self.runtime.emit(
+                "heartbeat.user_activity", self.COMPONENT_ID,
+                "Обнаружена активность пользователя; автономный запуск отложен",
+            )
 
     def close(self, timeout: float = 5.0) -> bool:
         with self._lock:
