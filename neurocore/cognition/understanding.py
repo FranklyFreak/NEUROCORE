@@ -21,6 +21,8 @@ class ExtractedClaim:
     temporal_marker: str | None
     evidence_quote: str
     confidence: float
+    temporal_relation: str = "unspecified"
+    correction_intent: bool = False
     extraction_method: str = "explicit_pattern"
 
     def to_dict(self) -> dict[str, Any]:
@@ -48,30 +50,31 @@ class InputUnderstandingService:
 
     COMPONENT_ID = "cognition.input_understanding"
     _PATTERNS = {
-        "question": (r"\?", r"\b(кто|что|где|когда|почему|зачем|как|какой|сколько|ли|можно ли|правда ли)\b"),
-        "correction": (r"\b(нет,|не так|ошибка|исправ(ь|ляю)|на самом деле|я имел в виду|точнее)\b",),
-        "preference_or_rule": (r"\b(предпочитаю|мне нравится|мне не нравится|люблю|не люблю|всегда|никогда|запомни|правило)\b",),
-        "intention_or_command": (r"\b(хочу|планирую|собираюсь|давай|сделай|создай|удали|запусти|останови|приступай)\b",),
-        "emotion": (r"\b(рад|рада|грустно|злюсь|боюсь|страшно|счастлив|счастлива|горжусь|скучаю|чувствую)\b",),
-        "hypothesis_or_opinion": (r"\b(думаю|кажется|возможно|наверное|полагаю|предполагаю|по-моему|мне кажется)\b",),
-        "episodic_memory": (r"\b(помню|вчера|позавчера|раньше|когда-то|в прошлом году|тогда|однажды|в первый раз)\b",),
-        "quotation": (r"[«»“”]", r"(^|\s)[\"'][^\n]{2,}[\"']"),
-        "fact_assertion": (r"\b(меня зовут|я работаю|я живу|у меня есть|это произошло|мы сделали|я создал|я создала|я родился|я родилась)\b",),
+        "question": (r"\\?", r"\\b(кто|что|где|когда|почему|зачем|как|какой|сколько|ли|можно ли|правда ли)\\b"),
+        "correction": (r"\\b(нет,|не так|ошибка|исправ(ь|ляю)|на самом деле|я имел в виду|точнее|теперь|больше не|раньше было)\\b",),
+        "preference_or_rule": (r"\\b(предпочитаю|мне нравится|мне не нравится|люблю|не люблю|всегда|никогда|запомни|правило)\\b",),
+        "intention_or_command": (r"\\b(хочу|планирую|собираюсь|давай|сделай|создай|удали|запусти|останови|приступай)\\b",),
+        "emotion": (r"\\b(рад|рада|грустно|злюсь|боюсь|страшно|счастлив|счастлива|горжусь|скучаю|чувствую)\\b",),
+        "hypothesis_or_opinion": (r"\\b(думаю|кажется|возможно|наверное|полагаю|предполагаю|по-моему|мне кажется)\\b",),
+        "episodic_memory": (r"\\b(помню|вчера|позавчера|раньше|когда-то|в прошлом году|тогда|однажды|в первый раз)\\b",),
+        "quotation": (r"[«»“”]", r"(^|\\s)[\"'][^\\n]{2,}[\"']"),
+        "fact_assertion": (r"\\b(меня зовут|я работаю|я живу|у меня есть|это произошло|мы сделали|я создал|я создала|я родился|я родилась|теперь меня зовут|теперь я живу|теперь я работаю)\\b",),
     }
     _TEMPORAL = (
         "сегодня", "вчера", "позавчера", "завтра", "раньше", "теперь",
         "сейчас", "потом", "однажды", "недавно", "давно", "в прошлом году",
         "на прошлой неделе", "в следующий раз",
     )
-    _NEGATION = re.compile(r"\b(не|нет|ни|никогда|без|нельзя|not|never|no|without)\b", re.I)
+    _NEGATION = re.compile(r"\\b(не|нет|ни|никогда|без|нельзя|not|never|no|without)\\b", re.I)
+    _CORRECTION_PREFIX = re.compile(r"^(?:нет[, ]+|исправление[, ]+|точнее[, ]+)", re.I)
     _CLAIM_PATTERNS = (
-        (re.compile(r"^меня зовут\s+(.+?)\s*[.!]*$", re.I), "user", "name", "semantic"),
-        (re.compile(r"^я живу в\s+(.+?)\s*[.!]*$", re.I), "user", "lives_in", "semantic"),
-        (re.compile(r"^я работаю в\s+(.+?)\s*[.!]*$", re.I), "user", "works_at", "semantic"),
-        (re.compile(r"^я работаю\s+(.+?)\s*[.!]*$", re.I), "user", "works_as", "semantic"),
-        (re.compile(r"^у меня есть\s+(.+?)\s*[.!]*$", re.I), "user", "has", "semantic"),
-        (re.compile(r"^(?:вчера|позавчера|сегодня|недавно)\s+мы\s+(.+?)\s*[.!]*$", re.I), "we", "did", "episodic"),
-        (re.compile(r"^я создал(?:а)?\s+(.+?)\s*[.!]*$", re.I), "user", "created", "episodic"),
+        (re.compile(r"^(?:теперь\\s+)?меня зовут\\s+(.+?)\\s*[.!]*$", re.I), "user", "name", "semantic"),
+        (re.compile(r"^(?:теперь\\s+)?я живу в\\s+(.+?)\\s*[.!]*$", re.I), "user", "lives_in", "semantic"),
+        (re.compile(r"^(?:теперь\\s+)?я работаю в\\s+(.+?)\\s*[.!]*$", re.I), "user", "works_at", "semantic"),
+        (re.compile(r"^(?:теперь\\s+)?я работаю\\s+(.+?)\\s*[.!]*$", re.I), "user", "works_as", "semantic"),
+        (re.compile(r"^у меня есть\\s+(.+?)\\s*[.!]*$", re.I), "user", "has", "semantic"),
+        (re.compile(r"^(?:вчера|позавчера|сегодня|недавно)\\s+мы\\s+(.+?)\\s*[.!]*$", re.I), "we", "did", "episodic"),
+        (re.compile(r"^я создал(?:а)?\\s+(.+?)\\s*[.!]*$", re.I), "user", "created", "episodic"),
     )
 
     @staticmethod
@@ -88,15 +91,18 @@ class InputUnderstandingService:
             name for name, patterns in self._PATTERNS.items()
             if self._matches(normalized, patterns)
         ]
-        # A question about a proposition is not evidence that the proposition is true.
         if "question" in detected:
             detected = [name for name in detected if name != "fact_assertion"]
         categories = tuple(detected)
         cues = tuple(name for name in categories)
-        temporal = tuple(marker for marker in self._TEMPORAL if marker in normalized.casefold())
+        folded = normalized.casefold()
+        temporal = tuple(marker for marker in self._TEMPORAL if marker in folded)
         question = "question" in categories
-        negation = bool(self._NEGATION.search(normalized))
-        # Multiple competing signals and no explicit signal are deliberately low confidence.
+        correction_intent = "correction" in categories
+        claim_text = self._CORRECTION_PREFIX.sub("", normalized, count=1)
+        # A leading "Нет, ..." is a correction marker, not negation of the new claim.
+        negation_text = claim_text if correction_intent else normalized
+        negation = bool(self._NEGATION.search(negation_text))
         if not categories:
             confidence = 0.2
         elif len(categories) == 1:
@@ -104,8 +110,6 @@ class InputUnderstandingService:
         else:
             confidence = max(0.35, 0.72 - 0.08 * (len(categories) - 1))
         claims: list[ExtractedClaim] = []
-        # Never turn questions, negated statements, hypotheses or quotations into
-        # candidate facts. The original utterance remains the authoritative evidence.
         unsafe_for_claim = (
             question or negation
             or "hypothesis_or_opinion" in categories
@@ -113,19 +117,27 @@ class InputUnderstandingService:
         )
         if not unsafe_for_claim:
             for pattern, subject, predicate, claim_type in self._CLAIM_PATTERNS:
-                match = pattern.match(normalized)
+                match = pattern.match(claim_text)
                 if match:
                     value = match.group(1).strip(" .,!?:;")
                     if value:
                         temporal_marker = next(
-                            (marker for marker in temporal if normalized.casefold().startswith(marker)),
+                            (marker for marker in temporal if marker in folded),
                             None,
+                        )
+                        relation = (
+                            "past" if temporal_marker in {"вчера", "позавчера", "раньше", "давно", "в прошлом году", "на прошлой неделе"}
+                            else "future" if temporal_marker in {"завтра", "потом", "в следующий раз"}
+                            else "current" if temporal_marker in {"теперь", "сейчас", "сегодня"}
+                            else "unspecified"
                         )
                         claims.append(ExtractedClaim(
                             subject=subject, predicate=predicate, object=value,
                             claim_type=claim_type, polarity="positive",
                             temporal_marker=temporal_marker,
                             evidence_quote=normalized, confidence=0.68,
+                            temporal_relation=relation,
+                            correction_intent=correction_intent,
                         ))
                     break
         return MessageUnderstanding(
