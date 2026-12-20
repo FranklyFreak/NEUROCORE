@@ -204,6 +204,7 @@ class AgentController:
                     permission["enabled"]
                     and action in self.ACTIONS
                     and action not in self.ALWAYS_CONFIRM_ACTIONS
+                    and action not in self.READ_ONLY_ACTIONS
                 ):
                     self._auto_allowed.add(action)
         self._active = False
@@ -281,6 +282,8 @@ class AgentController:
     def set_auto_allowed(self, action_type: str, enabled: bool) -> None:
         if action_type not in self.ACTIONS:
             raise AgentPolicyError(f"Unknown action permission: {action_type!r}")
+        if action_type in self.READ_ONLY_ACTIONS:
+            raise AgentPolicyError("Read-only capabilities are automatically available and are not user-configurable")
         if enabled and action_type in self.ALWAYS_CONFIRM_ACTIONS:
             raise AgentPolicyError("This action always requires an explicit confirmation")
         if not isinstance(enabled, bool):
@@ -306,6 +309,8 @@ class AgentController:
         )
 
     def auto_allowed(self, action_type: str) -> bool:
+        if action_type in self.READ_ONLY_ACTIONS:
+            return True
         if action_type in self.ALWAYS_CONFIRM_ACTIONS:
             return False
         with self._lock:
@@ -317,6 +322,12 @@ class AgentController:
                 "mode": "forbidden", "can_auto_enable": False,
                 "enabled": False,
                 "reason": "Действие отсутствует в allowlist NEUROCORE и не может быть разрешено через настройки.",
+            }
+        if action_type in self.READ_ONLY_ACTIONS:
+            return {
+                "mode": "read_only", "can_auto_enable": False,
+                "enabled": True,
+                "reason": "Read-only операция; разрешена автоматически и не меняет состояние.",
             }
         if action_type in self.ALWAYS_CONFIRM_ACTIONS:
             return {
@@ -331,6 +342,8 @@ class AgentController:
         }
 
     def requires_confirmation(self, action_type: str) -> bool:
+        if action_type in self.READ_ONLY_ACTIONS:
+            return False
         return action_type in self.ALWAYS_CONFIRM_ACTIONS or not self.auto_allowed(action_type)
 
     def close(self, timeout: float = 310.0) -> bool:
