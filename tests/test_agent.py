@@ -324,6 +324,21 @@ class AgentControllerTests(unittest.TestCase):
             payload,
         )
 
+    def test_file_sandbox_text_write_is_confirmation_gated(self):
+        self.runtime.file_sandbox = FileSandboxService(Path(self.temp_dir.name) / "sandbox")
+        self.set_payload(proposal("file.write_text", {
+            "path": "notes/chronicle.md",
+            "content": "Хроника работает с реальными файлами.",
+        }))
+        action = self.runtime.agent.propose("Создай текстовый файл в песочнице")
+        self.assertIn("file.write_text", self.runtime.agent.ALWAYS_CONFIRM_ACTIONS)
+        with self.assertRaises(AgentPolicyError):
+            self.runtime.agent.execute(action.proposal_id, approved=False)
+        result = self.runtime.agent.execute(action.proposal_id, approved=True)
+        self.assertEqual(result["size_bytes"], len("Хроника работает с реальными файлами.".encode("utf-8")))
+        read = self.runtime.file_sandbox.read("notes/chronicle.md")
+        self.assertEqual(read["content_text"], "Хроника работает с реальными файлами.")
+
     def test_project_backup_action_requires_confirmation_and_verifies_archive(self):
         project = Path(self.temp_dir.name) / "backup-project"
         project.mkdir()
