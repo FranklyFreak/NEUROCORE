@@ -17,6 +17,26 @@ from neurocore.cognition.understanding import ExtractedClaim, MessageUnderstandi
 from neurocore.memory.service import MemoryService
 
 
+class MemoryCandidateQueryService:
+    """Read-only bounded access to persisted dialogue memory candidates."""
+
+    COMPONENT_ID = "cognition.memory_candidate_query"
+
+    def __init__(self, store) -> None:
+        self.store = store
+
+    def get(self, candidate_id: str) -> dict[str, Any]:
+        return self.store.get_dialogue_memory_candidate(candidate_id)
+
+    def list_pending_records(self, limit: int = 100) -> list[dict[str, Any]]:
+        return self.store.list_dialogue_memory_candidates(limit=limit)
+
+    def list_records(
+        self, statuses: tuple[str, ...], limit: int = 1000,
+    ) -> list[dict[str, Any]]:
+        return self.store.list_dialogue_memory_candidates(statuses=statuses, limit=limit)
+
+
 @dataclass(frozen=True, slots=True)
 class MemoryCandidate:
     candidate_id: str
@@ -51,11 +71,12 @@ class MemoryIntakeService:
 
     COMPONENT_ID = "cognition.memory_intake"
 
-    def __init__(self, memory: MemoryService, runtime, *, comparison_limit: int = 200) -> None:
+    def __init__(self, memory: MemoryService, runtime, candidate_query: MemoryCandidateQueryService, *, comparison_limit: int = 200) -> None:
         if not 1 <= comparison_limit <= 1000:
             raise ValueError("comparison_limit must be between 1 and 1000")
         self.memory = memory
         self.runtime = runtime
+        self.candidate_query = candidate_query
         self.comparison_limit = comparison_limit
         self._lock = RLock()
         self._active_request_id: str | None = None
@@ -270,7 +291,7 @@ class MemoryIntakeService:
 
     def propose(self, understanding: MessageUnderstanding) -> tuple[MemoryCandidate, ...]:
         proposed: list[MemoryCandidate] = []
-        prior_candidates = self.runtime.store.list_dialogue_memory_candidates(
+        prior_candidates = self.candidate_query.list_records(
             statuses=("pending_review", "deferred", "accepted", "rejected"), limit=1000,
         )
         for claim in understanding.claims:
@@ -349,10 +370,10 @@ class MemoryIntakeService:
         return tuple(proposed)
 
     def get(self, candidate_id: str) -> MemoryCandidate:
-        return self._from_record(self.runtime.store.get_dialogue_memory_candidate(candidate_id))
+        return self._from_record(self.candidate_query.get(candidate_id))
 
     def list_pending(self, limit: int = 100) -> tuple[MemoryCandidate, ...]:
-        records = self.runtime.store.list_dialogue_memory_candidates(limit=limit)
+        records = self.candidate_query.list_pending_records(limit=limit)
         return tuple(self._from_record(record) for record in records)
 
     def review(
