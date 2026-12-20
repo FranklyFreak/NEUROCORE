@@ -6,12 +6,14 @@ promotes a candidate to memory through an explicit, audited review decision.
 from __future__ import annotations
 
 import re
+import json
+from threading import Event, RLock
 from dataclasses import asdict, dataclass
 from typing import Any
 from uuid import uuid4
 from datetime import datetime, timezone
 
-from neurocore.cognition.understanding import MessageUnderstanding
+from neurocore.cognition.understanding import ExtractedClaim, MessageUnderstanding
 from neurocore.memory.service import MemoryService
 
 
@@ -55,6 +57,9 @@ class MemoryIntakeService:
         self.memory = memory
         self.runtime = runtime
         self.comparison_limit = comparison_limit
+        self._lock = RLock()
+        self._active_request_id: str | None = None
+        self._active_cancel: Event | None = None
 
     @staticmethod
     def _normalize(value: str) -> str:
@@ -79,6 +84,152 @@ class MemoryIntakeService:
             decision=record.get("decision"),
             promoted_memory_id=record.get("promoted_memory_id"),
         )
+
+    def extract_with_chronicle(
+        self, text: str, *, message_id: str | None = None,
+    ) -> tuple[MemoryCandidate, ...]:
+        """Explicitly ask Chronicle to extract source-grounded candidate claims.
+
+        This creates review candidates only. It never accepts or promotes memory.
+        """
+        source_text = " ".join(text.split()) if isinstance(text, str) else ""
+        if not source_text or len(source_text) > 8000:
+            raise ValueError("Source text must contain 1..8000 characters")
+        if not self.runtime.chronicle_connected:
+            raise RuntimeError("Chronicle must be connected before semantic extraction")
+        request_id = str(uuid4())
+        cancel_event = Event()
+        with self._lock:
+            if self._active_request_id is not None:
+                raise RuntimeError("A semantic memory extraction is already running")
+            self._active_request_id = request_id
+            self._active_cancel = cancel_event
+        try:
+            prompt = (
+                "Извлеки только явно выраженные утверждения из исходного сообщения пользователя. "
+                "Не делай выводов о фактах, которых нет в тексте. Вопросы, гипотезы, цитаты, "
+                "ролевые реплики и неоднозначные фразы не превращай в факты. "
+                "Верни только JSON объект с единственным полем claims (массив до 10 элементов). "
+                "Каждый элемент обязан содержать ровно поля: subject, predicate, object, claim_type, "
+                "polarity, temporal_marker, temporal_relation, correction_intent, evidence_quote, confidence. "
+                "claim_type: semantic или episodic; polarity: positive или negative; "
+                "temporal_relation: current, past, future или unspecified. "
+                "evidence_quote должен быть дословным непрерывным фрагментом исходного сообщения, "
+                "иначе утверждение будет отброшено. confidence — уверенность только в точности извлечения, "
+                "а не вероятность истинности утверждения. Не включай ID памяти, источники или действия.\n\n"
+                f"Исходное сообщение пользователя:\n{source_text}"
+            )
+            if not self.runtime.model_request_lock.acquire(blocking=False):
+                raise RuntimeError("Another Chronicle model request is already active")
+            try:
+                response = self.runtime.agent_llm.generate(
+                    prompt, request_id=request_id, cancel_event=cancel_event,
+                )
+            finally:
+                self.runtime.model_request_lock.release()
+            payload_text = response.text.strip()
+            if payload_text.startswith("```"):
+                payload_text = payload_text.split("\n", 1)[-1]
+                if payload_text.endswith("```"):
+                    payload_text = payload_text[:-3].strip()
+            payload = json.loads(payload_text)
+            if not isinstance(payload, dict) or set(payload) != {"claims"}:
+                raise ValueError("Chronicle extraction response must contain only claims")
+            raw_claims = payload["claims"]
+            if not isinstance(raw_claims, list) or len(raw_claims) > 10:
+                raise ValueError("Chronicle returned an invalid claims list")
+            claims: list[ExtractedClaim] = []
+            allowed_temporal = {"current", "past", "future", "unspecified"}
+            for raw in raw_claims:
+                required = {
+                    "subject", "predicate", "object", "claim_type", "polarity",
+                    "temporal_marker", "temporal_relation", "correction_intent",
+                    "evidence_quote", "confidence",
+                }
+                if not isinstance(raw, dict) or set(raw) != required:
+                    continue
+                strings = ("subject", "predicate", "object", "evidence_quote")
+                if any(not isinstance(raw[key], str) or not raw[key].strip() for key in strings):
+                    continue
+                if any(len(raw[key]) > limit for key, limit in (
+                    ("subject", 128), ("predicate", 128), ("object", 1000), ("evidence_quote", 2000),
+                )):
+                    continue
+                quote = " ".join(raw["evidence_quote"].split())
+                if quote not in source_text:
+                    continue
+                if raw["claim_type"] not in {"semantic", "episodic"}:
+                    continue
+                if raw["polarity"] not in {"positive", "negative"}:
+                    continue
+                if raw["temporal_relation"] not in allowed_temporal:
+                    continue
+                if not isinstance(raw["correction_intent"], bool):
+                    continue
+                confidence = raw["confidence"]
+                if isinstance(confidence, bool) or not isinstance(confidence, (int, float)) or not 0 <= confidence <= 1:
+                    continue
+                temporal_marker = raw["temporal_marker"]
+                if temporal_marker is not None and (
+                    not isinstance(temporal_marker, str) or len(temporal_marker) > 80
+                ):
+                    continue
+                claims.append(ExtractedClaim(
+                    subject=raw["subject"].strip(),
+                    predicate=raw["predicate"].strip(),
+                    object=raw["object"].strip(),
+                    claim_type=raw["claim_type"],
+                    polarity=raw["polarity"],
+                    temporal_marker=temporal_marker,
+                    evidence_quote=quote,
+                    confidence=round(float(confidence), 3),
+                    temporal_relation=raw["temporal_relation"],
+                    correction_intent=raw["correction_intent"],
+                    extraction_method="chronicle_structured_parse",
+                ))
+            understanding = MessageUnderstanding(
+                message_id=message_id or str(uuid4()),
+                categories=("llm_structured_claims",) if claims else ("ambiguous_or_unclassified",),
+                cues=("llm_structured_claims",) if claims else (),
+                temporal_markers=tuple(dict.fromkeys(
+                    claim.temporal_marker for claim in claims if claim.temporal_marker
+                )),
+                contains_negation=any(claim.polarity == "negative" for claim in claims),
+                contains_question=False,
+                confidence=round(sum(item.confidence for item in claims) / len(claims), 3) if claims else 0.0,
+                claims=tuple(claims),
+                policy="chronicle_structured_claims_not_verified_facts",
+            )
+            candidates = self.propose(understanding)
+            self.runtime.emit(
+                "memory.candidate_extraction_completed", self.COMPONENT_ID,
+                "Хроника извлекла предложения воспоминаний; требуется отдельное рассмотрение",
+                {"message_id": understanding.message_id,
+                 "candidate_ids": [item.candidate_id for item in candidates],
+                 "claim_count": len(claims), "provider": response.provider, "model": response.model},
+            )
+            return candidates
+        except Exception as exc:
+            self.runtime.emit(
+                "memory.candidate_extraction_failed", self.COMPONENT_ID,
+                "Семантическое извлечение кандидатов завершилось ошибкой",
+                {"request_id": request_id, "error": f"{type(exc).__name__}: {str(exc)[:500]}"},
+            )
+            raise
+        finally:
+            with self._lock:
+                if self._active_request_id == request_id:
+                    self._active_request_id = None
+                    self._active_cancel = None
+
+    def cancel_extraction(self) -> None:
+        with self._lock:
+            request_id = self._active_request_id
+            cancel_event = self._active_cancel
+            if cancel_event is not None:
+                cancel_event.set()
+        if request_id is not None:
+            self.runtime.agent_llm.cancel(request_id)
 
     def propose(self, understanding: MessageUnderstanding) -> tuple[MemoryCandidate, ...]:
         proposed: list[MemoryCandidate] = []
