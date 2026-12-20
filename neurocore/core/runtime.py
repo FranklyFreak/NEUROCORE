@@ -353,6 +353,8 @@ class NeuroCore:
             raise RuntimeError("Runtime is closed")
         if self.cognitive_cycle.snapshot()["state"] != "stopped":
             raise RuntimeError("Stop the cognitive cycle before changing its provider")
+        if getattr(self, "autonomy_scheduler", None) is not None and self.autonomy_scheduler.is_active:
+            raise RuntimeError("Stop autonomous execution before changing the Chronicle provider")
         if self.conversation.is_busy or self.agent.is_busy:
             raise RuntimeError("Finish or cancel the active Chronicle request before changing its provider")
         config = OllamaConfig(
@@ -387,8 +389,8 @@ class NeuroCore:
     def disconnect_chronicle(self) -> None:
         if self._closed:
             raise RuntimeError("Runtime is closed")
-        if self.conversation.is_busy or self.agent.is_busy:
-            raise RuntimeError("Finish or cancel the active Chronicle request before disconnecting")
+        if self.conversation.is_busy or self.agent.is_busy or self.autonomy_scheduler.is_active:
+            raise RuntimeError("Stop active Chronicle or autonomous work before disconnecting")
         if not self.cognitive_cycle.stop(wait=True):
             raise RuntimeError("Cognitive cycle did not stop; Chronicle remains connected")
         current = self.chronicle_provider.config

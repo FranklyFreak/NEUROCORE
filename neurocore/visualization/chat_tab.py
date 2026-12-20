@@ -828,11 +828,11 @@ class ChronicleChatTab(QWidget):
         self._update_controls()
 
     def _update_controls(self) -> None:
-        self.send_button.setEnabled(self.runtime.chronicle_connected and not self._busy)
-        self.propose_button.setEnabled(self.runtime.chronicle_connected and not self._busy)
-        self.autonomous_button.setEnabled(self.runtime.chronicle_connected and not self._busy)
-        self.plan_button.setEnabled(self.runtime.chronicle_connected and not self._busy)
         autonomy_active = self.runtime.autonomy_scheduler.is_active
+        self.send_button.setEnabled(self.runtime.chronicle_connected and not self._busy and not autonomy_active)
+        self.propose_button.setEnabled(self.runtime.chronicle_connected and not self._busy and not autonomy_active)
+        self.autonomous_button.setEnabled(self.runtime.chronicle_connected and not self._busy and not autonomy_active)
+        self.plan_button.setEnabled(self.runtime.chronicle_connected and not self._busy and not autonomy_active)
         self.start_autonomy_button.setEnabled(self.runtime.chronicle_connected and not self._busy and not autonomy_active)
         self.resume_autonomy_button.setEnabled(
             self.runtime.chronicle_connected and not self._busy and not autonomy_active
@@ -840,11 +840,11 @@ class ChronicleChatTab(QWidget):
             and self.runtime.autonomy_scheduler.snapshot()["state"] in {"paused", "stopped"}
         )
         self.stop_autonomy_button.setEnabled(autonomy_active)
-        self.extract_claims_button.setEnabled(self.runtime.chronicle_connected and not self._busy)
+        self.extract_claims_button.setEnabled(self.runtime.chronicle_connected and not self._busy and not autonomy_active)
         plan = self.runtime.operation_ledger.get_plan(self._active_plan_id) if self._active_plan_id and self.runtime.operation_ledger.available else None
-        self.continue_plan_button.setEnabled(bool(plan and plan["status"] in {"draft", "active", "paused"} and not self._busy))
-        self.cancel_plan_button.setEnabled(bool(plan and plan["status"] not in {"completed", "failed", "cancelled"} and not self._busy))
-        self.reconcile_button.setEnabled(bool(plan and any(item["status"] == "interrupted" for item in plan["steps"]) and not self._busy))
+        self.continue_plan_button.setEnabled(bool(plan and plan["status"] in {"draft", "active", "paused"} and not self._busy and not autonomy_active))
+        self.cancel_plan_button.setEnabled(bool(plan and plan["status"] not in {"completed", "failed", "cancelled"} and not self._busy and not autonomy_active))
+        self.reconcile_button.setEnabled(bool(plan and any(item["status"] == "interrupted" for item in plan["steps"]) and not self._busy and not autonomy_active))
         self.cancel_button.setEnabled(self._busy)
         self.clear_button.setEnabled(not self._busy)
 
@@ -886,11 +886,7 @@ class ChronicleChatTab(QWidget):
     def refresh_connection_state(self) -> None:
         if not self._busy:
             connected = self.runtime.chronicle_connected
-            self.send_button.setEnabled(connected and not self._busy)
-            self.propose_button.setEnabled(connected and not self._busy)
-            self.autonomous_button.setEnabled(connected and not self._busy)
-            self.plan_button.setEnabled(connected and not self._busy)
-            self.extract_claims_button.setEnabled(connected and not self._busy)
+            self._update_controls()
             if not connected:
                 self.status.setText("Хроника отключена. Подключи её на вкладке «Когнитивный цикл».")
 

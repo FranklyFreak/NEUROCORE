@@ -155,7 +155,10 @@ class CognitiveCycleService:
     def run_once(self) -> CycleResult:
         conversation = getattr(self.runtime, "conversation", None)
         agent = getattr(self.runtime, "agent", None)
-        if (conversation is not None and conversation.is_busy) or (agent is not None and agent.is_busy):
+        autonomy = getattr(self.runtime, "autonomy_scheduler", None)
+        if ((conversation is not None and conversation.is_busy)
+                or (agent is not None and agent.is_busy)
+                or (autonomy is not None and autonomy.is_active)):
             raise CycleBusyError("Finish or cancel the active Chronicle interaction before running a cognitive cycle")
         with self._condition:
             if self._closed:
@@ -359,7 +362,10 @@ class CognitiveCycleService:
     def start(self) -> None:
         conversation = getattr(self.runtime, "conversation", None)
         agent = getattr(self.runtime, "agent", None)
-        if (conversation is not None and conversation.is_busy) or (agent is not None and agent.is_busy):
+        autonomy = getattr(self.runtime, "autonomy_scheduler", None)
+        if ((conversation is not None and conversation.is_busy)
+                or (agent is not None and agent.is_busy)
+                or (autonomy is not None and autonomy.is_active)):
             raise CycleBusyError("Finish or cancel the active Chronicle interaction before starting the scheduler")
         config = getattr(self.llm_service.provider, "config", None)
         if config is not None and not config.enabled:

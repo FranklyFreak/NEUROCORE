@@ -224,6 +224,8 @@ class AgentController:
                 raise AgentPolicyError("An agent proposal is already being generated")
             if self.runtime.conversation.is_busy:
                 raise AgentPolicyError("Finish or cancel the chat request before proposing an action")
+            if getattr(self.runtime, "autonomy_scheduler", None) is not None and self.runtime.autonomy_scheduler.is_active:
+                raise AgentPolicyError("Stop autonomous execution before starting a separate action proposal")
             self._active = True
             self._done.clear()
             self._active_request_id = str(uuid4())

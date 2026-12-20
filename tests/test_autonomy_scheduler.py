@@ -4,6 +4,9 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from neurocore.core.runtime import NeuroCore
+from neurocore.agent import AgentPolicyError
+from neurocore.conversation import ConversationBusyError
+from neurocore.cognition.cycle import CycleBusyError
 from neurocore.cognition.understanding import InputUnderstandingService
 
 
@@ -67,6 +70,18 @@ class AutonomySchedulerTests(unittest.TestCase):
             completed["steps"][0]["result"]["outcome_verification"]["status"],
             "verified",
         )
+
+    def test_active_autonomy_excludes_other_chronicle_work_and_provider_changes(self):
+        self.runtime.autonomy_scheduler._state = "running"
+        with self.assertRaises(RuntimeError):
+            self.runtime.disconnect_chronicle()
+        with self.assertRaises(ConversationBusyError):
+            self.runtime.conversation.send("Привет")
+        with self.assertRaises(AgentPolicyError):
+            self.runtime.agent.propose("Создай задачу")
+        with self.assertRaises(CycleBusyError):
+            self.runtime.cognitive_cycle.start()
+        self.runtime.autonomy_scheduler._state = "stopped"
 
     def test_autonomy_component_is_registered_and_global_stop_is_safe(self):
         component_ids = {item.component_id for item in self.runtime.registry.all()}
