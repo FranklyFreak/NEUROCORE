@@ -82,6 +82,14 @@ class ConversationServiceTests(unittest.TestCase):
         self.assertEqual(self.runtime.goals.list_goals(), before_goals)
         self.assertEqual(self.runtime.tasks.list_tasks(), before_tasks)
 
+    def test_chat_receives_live_runtime_capability_catalog(self):
+        self.runtime.conversation.send("Какие инструменты доступны?")
+        prompt = self.provider.requests[-1].user_prompt
+        self.assertIn("реальному ComponentRegistry Runtime", prompt)
+        self.assertIn('"system.time"', prompt)
+        self.assertIn('"file.write_text"', prompt)
+        self.assertIn('"file.list"', prompt)
+
     def test_chat_uses_actual_read_only_tool_result_as_data(self):
         self.runtime.conversation.send(
             "Который сейчас час?",
