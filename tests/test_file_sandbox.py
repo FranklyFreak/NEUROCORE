@@ -42,6 +42,13 @@ class FileSandboxServiceTests(unittest.TestCase):
         self.service.delete("copy", recursive=True)
         self.assertFalse((self.root / "copy").exists())
 
+    def test_text_write_and_read_preserve_utf8(self):
+        self.service.write_text("notes/chronicle.md", "Привет, Хроника")
+        result = self.service.read("notes/chronicle.md")
+        self.assertEqual(result["encoding"], "utf-8")
+        self.assertEqual(result["content_text"], "Привет, Хроника")
+        self.assertFalse(result["is_binary"])
+
     def test_existing_file_requires_explicit_overwrite(self):
         encoded = base64.b64encode(b"first").decode("ascii")
         self.service.write("note.txt", encoded)
