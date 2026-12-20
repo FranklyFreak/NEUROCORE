@@ -285,6 +285,8 @@ class KnowledgeTests(unittest.TestCase):
         self.runtime.close()
         connection = sqlite3.connect(data_dir / "neurocore.sqlite3")
         connection.execute("DROP TABLE IF EXISTS memory_embeddings")
+        connection.execute("DROP TABLE IF EXISTS execution_plan_steps")
+        connection.execute("DROP TABLE IF EXISTS execution_plans")
         connection.execute("DROP TABLE IF EXISTS conversation_messages")
         connection.execute("DROP TABLE IF EXISTS dialogue_memory_candidates")
         _downgrade_memory_associations_to_pre_b0(connection)
