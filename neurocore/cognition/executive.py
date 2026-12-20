@@ -292,7 +292,7 @@ class ExecutionPlanService:
                 raise PlanPolicyError("A plan cannot contain a no-op step")
             compensation_index = raw.get("compensation_for")
             if compensation_index is not None:
-                if not isinstance(compensation_index, int) or not 0 <= compensation_index < index:
+                if not isinstance(compensation_index, int) or isinstance(compensation_index, bool) or not 0 <= compensation_index < index:
                     raise PlanPolicyError("Compensation must reference an earlier step")
                 if "depends_on" not in raw:
                     dependencies = [compensation_index]
