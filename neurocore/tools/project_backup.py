@@ -233,13 +233,21 @@ class ProjectBackupService:
 
     def _verify_archive(self, path: Path) -> dict[str, Any]:
         try:
+            if path.stat().st_size > self.MAX_TOTAL_BYTES:
+                return {"status": "failed", "reason": "Compressed backup exceeds the size limit"}
             with zipfile.ZipFile(path, "r") as archive:
+                infos = archive.infolist()
+                if len(infos) > self.MAX_FILES + 1:
+                    return {"status": "failed", "reason": "Backup contains too many ZIP members"}
+                declared_total = sum(info.file_size for info in infos)
+                if declared_total > self.MAX_TOTAL_BYTES + 1_000_000:
+                    return {"status": "failed", "reason": "Backup expands beyond the size limit"}
+                if any(info.file_size > self.MAX_FILE_BYTES and not info.filename.endswith("NEUROCORE_BACKUP_MANIFEST.json") for info in infos):
+                    return {"status": "failed", "reason": "Backup contains an oversized file"}
                 bad_member = archive.testzip()
                 if bad_member:
                     return {"status": "failed", "reason": f"Corrupt ZIP member: {bad_member}"}
                 members = archive.namelist()
-                if len(members) > self.MAX_FILES + 1:
-                    return {"status": "failed", "reason": "Backup contains too many ZIP members"}
                 manifests = [
                     name for name in members
                     if name.endswith("/NEUROCORE_BACKUP_MANIFEST.json")
