@@ -153,6 +153,10 @@ class AgentController:
         "backup.list": "Просматривать резервные копии зарегистрированных проектов",
         "backup.verify": "Проверять целостность резервной копии",
         "backup.create": "Создавать резервную копию зарегистрированного проекта",
+        "sandbox.execute": "Выполнять ограниченный код в песочнице",
+        "feedback.record": "Сохранять оценку пользователя",
+        "memory.retention.preview": "Просматривать кандидатов на архивирование памяти",
+        "memory.retention.archive": "Архивировать выбранные устаревшие воспоминания",
     }
 
     def __init__(self, runtime, llm_service: LLMService, *, max_proposal_chars: int = 12000):
