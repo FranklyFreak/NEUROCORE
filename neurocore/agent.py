@@ -760,7 +760,6 @@ class AgentController:
                 else "tools.system_info" if action_type == "system.info"
                 else "tools.system_time" if action_type == "system.time"
                 else "tools.json_parser" if action_type == "json.parse"
-                else "tools.workspace" if action_type.startswith("workspace.")
                 else "tools.file_sandbox" if action_type.startswith("file.")
                 else "tools.project_backup" if action_type.startswith("backup.")
                 else "tools.restricted_sandbox" if action_type == "sandbox.execute"
