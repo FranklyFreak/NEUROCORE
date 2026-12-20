@@ -25,7 +25,7 @@ from neurocore.llm.service import LLMService
 from neurocore.cognition.cycle import CognitiveCycleService
 from neurocore.conversation import ConversationService
 from neurocore.cognition.understanding import InputUnderstandingService
-from neurocore.cognition.memory_intake import MemoryIntakeService
+from neurocore.cognition.memory_intake import MemoryCandidateQueryService, MemoryIntakeService
 from neurocore.agent import AgentController
 from neurocore.cognition.executive import OperationLedger, ExecutionPlanService, OutcomeEvaluator
 
@@ -124,7 +124,7 @@ class NeuroCore:
         ComponentDescriptor(
             component_id="llm.cognitive_context_builder", name="Cognitive Context Builder", area="LLM Integration",
             component_type="service", description="Builds bounded read-only snapshots from real Runtime services.",
-            dependencies=("memory.memory_service", "working_memory.service", "tasks.task_service", "goals.goal_service", "attention.attention_service", "cognition.memory_intake"),
+            dependencies=("memory.memory_service", "working_memory.service", "tasks.task_service", "goals.goal_service", "attention.attention_service", "cognition.memory_candidate_query"),
         ),
         ComponentDescriptor(
             component_id="llm.llm_service", name="LLM Service", area="LLM Integration",
@@ -152,9 +152,14 @@ class NeuroCore:
             dependencies=("core.event_bus",),
         ),
         ComponentDescriptor(
+            component_id="cognition.memory_candidate_query", name="Memory Candidate Query", area="Dialogue Cognition",
+            component_type="service", description="Read-only bounded queries over persistent dialogue memory candidates.",
+            dependencies=("storage.sqlite_store",),
+        ),
+        ComponentDescriptor(
             component_id="cognition.memory_intake", name="Dialogue Memory Intake", area="Dialogue Cognition",
             component_type="service", description="Creates provenance-backed memory review proposals from explicit dialogue claims; never promotes them automatically.",
-            dependencies=("cognition.input_understanding", "memory.memory_service", "llm.agent_proposal_service", "core.event_bus"),
+            dependencies=("cognition.input_understanding", "memory.memory_service", "cognition.memory_candidate_query", "llm.agent_proposal_service", "core.event_bus"),
         ),
         ComponentDescriptor(
             component_id="agent.controller", name="Agent Controller", area="Agent Interaction",
@@ -261,7 +266,8 @@ class NeuroCore:
             ),
         )
         self.input_understanding = InputUnderstandingService()
-        self.memory_intake = MemoryIntakeService(self.memory, self)
+        self.memory_candidate_query = MemoryCandidateQueryService(self.store)
+        self.memory_intake = MemoryIntakeService(self.memory, self, self.memory_candidate_query)
         self.conversation = ConversationService(self.conversation_llm, self)
         self.agent_llm = LLMService(
             self.chronicle_provider, self.cognitive_context,
