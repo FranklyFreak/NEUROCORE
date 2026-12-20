@@ -32,6 +32,8 @@ from neurocore.cognition.autonomy import AutonomyScheduler
 from neurocore.cognition.heartbeat import HeartbeatService
 from neurocore.cognition.persona import PersonaProfileService
 from neurocore.cognition.appraisal import AppraisalService
+from neurocore.cognition.feedback import FeedbackService
+from neurocore.memory.retention import MemoryRetentionService
 from neurocore.tools.json_parser import JSONParser
 from neurocore.tools.system_info import SystemInfoService
 from neurocore.tools.workspace import WorkspaceService
@@ -70,6 +72,16 @@ class NeuroCore:
             component_id="memory.memory_service", name="Memory Service", area="Memory System",
             component_type="service", description="Creates, retrieves and searches persisted memory records.",
             dependencies=("storage.sqlite_store", "core.event_bus"),
+        ),
+        ComponentDescriptor(
+            component_id="cognition.feedback", name="User Feedback", area="Cognition",
+            component_type="service", description="Persists explicit user ratings of memory importance and extraction quality.",
+            dependencies=("storage.sqlite_store",),
+        ),
+        ComponentDescriptor(
+            component_id="memory.retention", name="Memory Retention", area="Memory System",
+            component_type="service", description="Previews old low-importance memory candidates and archives only explicitly selected records.",
+            dependencies=("memory.memory_service", "storage.sqlite_store"),
         ),
         ComponentDescriptor(
             component_id="memory.memory_graph_service", name="Memory Graph Service", area="Memory System",
@@ -261,6 +273,8 @@ class NeuroCore:
         self.sandbox = RestrictedSandbox()
         self.graph = GraphService(self.registry, self.store)
         self.memory = MemoryService(self.store, self.event_bus)
+        self.feedback = FeedbackService(self.data_dir)
+        self.memory_retention = MemoryRetentionService(self.memory, self)
         self.memory_graph = MemoryGraphService(self.memory)
         self.knowledge = KnowledgeService(self.store, self.event_bus)
         self.knowledge_graph = ConceptGraphService(self.knowledge)
