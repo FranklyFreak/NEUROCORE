@@ -12,7 +12,7 @@
 | Автономное исполнение | Существующий `AutonomyScheduler` + `OperationLedger` | Бюджет шагов/времени, allowlist, opt-in для безопасных действий, проверка постусловий и STOP. |
 | Системная информация | `SystemInfoService` → `system.info` | Действие AgentController; только read-only сведения об ОС, CPU, памяти и объёме диска. Не возвращает hostname, username, переменные среды, сетевые адреса или список процессов. |
 | JSON | `JSONParser` → `json.parse` | Действие AgentController; ограничения размера, глубины и числа элементов; нестандартные константы запрещены; содержимое не исполняется. |
-| Рабочая зона | `WorkspaceService` → `workspace.list/read/write` | Действия AgentController; только allowlist UTF-8 текстовых файлов внутри `<data_dir>/workspace`; защита от traversal и symlink escape; запись всегда подтверждается отдельно; нет shell/Python execution. |
+| Рабочая зона | `WorkspaceService` → `workspace.list/read/write` | Действия AgentController; папку пользователь выбирает в интерфейсе, выбор сохраняется. Только allowlist UTF-8 текстовых файлов внутри выбранной папки; исключены `.git`, `venv`, `node_modules` и секреты; защита от traversal и symlink escape; запись всегда подтверждается отдельно; нет shell/Python execution. |
 
 ## Следующие этапы
 
