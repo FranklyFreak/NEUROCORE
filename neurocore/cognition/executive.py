@@ -10,6 +10,7 @@ import json
 from dataclasses import asdict, is_dataclass
 from datetime import datetime, timezone
 from typing import Any
+from threading import Event, RLock
 from uuid import uuid4, uuid5, NAMESPACE_URL
 
 
@@ -238,6 +239,100 @@ class ExecutionPlanService:
     def __init__(self, runtime, ledger: OperationLedger) -> None:
         self.runtime = runtime
         self.ledger = ledger
+        self._lock = RLock()
+        self._active_request_id: str | None = None
+        self._active_cancel: Event | None = None
+        self._idle = Event()
+        self._idle.set()
+        self._closed = False
+
+    def propose_with_chronicle(self, user_intent: str) -> dict[str, Any]:
+        intent = user_intent.strip() if isinstance(user_intent, str) else ""
+        if not intent or len(intent) > 12000:
+            raise ValueError("Plan intent must contain 1..12000 characters")
+        if not self.runtime.chronicle_connected:
+            raise PlanPolicyError("Chronicle must be connected before proposing a plan")
+        if self.runtime.cognitive_cycle.snapshot()["state"] != "stopped":
+            raise PlanPolicyError("Stop the cognitive cycle before proposing a plan")
+        if self.runtime.agent.is_busy or self.runtime.conversation.is_busy:
+            raise PlanPolicyError("Another Chronicle request is already active")
+        request_id = str(uuid4())
+        cancel_event = Event()
+        with self._lock:
+            if self._closed:
+                raise PlanPolicyError("Execution planner is closed")
+            if self._active_request_id is not None:
+                raise PlanPolicyError("Another plan proposal is already being generated")
+            self._active_request_id = request_id
+            self._active_cancel = cancel_event
+            self._idle.clear()
+        try:
+            prompt = (
+                "Подготовь многошаговый план для NEUROCORE, но НЕ выполняй ни одного шага. "
+                "Верни только JSON с полями intent, rationale, expected_outcome, steps. "
+                "В steps должно быть от 1 до 10 объектов с полями action_type, arguments, intent, "
+                "rationale, expected_effect, risk и необязательными depends_on (индексы предыдущих шагов) "
+                "и compensation_for (индекс шага, который эта операция компенсирует). "
+                "Каждый шаг должен быть одной операцией из allowlist. "
+                "Для всех шагов потребуется отдельное подтверждение пользователя. "
+                "Указывай зависимости явно; по умолчанию шаг зависит от предыдущего. "
+                "Компенсационные шаги должны описывать безопасное обратное действие, если оно реально возможно. "
+                "Не выдумывай ID и используй только реальные идентификаторы из контекста. "
+                "Не включай shell, Python, файлы, произвольный HTTP или SQL. "
+                f"Разрешённые action_type: {', '.join(sorted(self.runtime.agent.ACTIONS))}. "
+                f"Схемы аргументов: {json.dumps(self.runtime.agent.ACTION_GUIDE, ensure_ascii=False, sort_keys=True)}. "
+                f"Намерение пользователя: {intent}"
+            )
+            if not self.runtime.model_request_lock.acquire(blocking=False):
+                raise PlanPolicyError("Another Chronicle model request is already active")
+            try:
+                response = self.runtime.agent_llm.generate(
+                    prompt, request_id=request_id, cancel_event=cancel_event,
+                )
+            finally:
+                self.runtime.model_request_lock.release()
+            if len(response.text) > 100000:
+                raise PlanPolicyError("Chronicle plan exceeds the configured response size")
+            raw = json.loads(response.text.strip())
+            if not isinstance(raw, dict) or set(raw) != {
+                "intent", "rationale", "expected_outcome", "steps"
+            }:
+                raise PlanPolicyError("Plan response has missing or unexpected fields")
+            if not isinstance(raw["steps"], list) or not 1 <= len(raw["steps"]) <= 10:
+                raise PlanPolicyError("Chronicle plan must contain 1..10 steps")
+            plan = self.create_plan(
+                raw["intent"], raw["steps"], rationale=raw["rationale"],
+                expected_outcome=raw["expected_outcome"],
+                created_by="agent:chronicle", idempotency_key=request_id,
+            )
+            self.runtime.emit(
+                "agent.plan_proposed", self.COMPONENT_ID,
+                "Хроника предложила многошаговый план; исполнение не начиналось",
+                {"plan_id": plan["plan_id"], "step_count": len(plan["steps"]),
+                 "request_id": request_id},
+            )
+            return plan
+        finally:
+            with self._lock:
+                if self._active_request_id == request_id:
+                    self._active_request_id = None
+                    self._active_cancel = None
+                    self._idle.set()
+
+    def cancel_proposal(self) -> None:
+        with self._lock:
+            request_id = self._active_request_id
+            cancel_event = self._active_cancel
+            if cancel_event is not None:
+                cancel_event.set()
+        if request_id is not None:
+            self.runtime.agent_llm.cancel(request_id)
+
+    def close(self, timeout: float = 310.0) -> bool:
+        with self._lock:
+            self._closed = True
+        self.cancel_proposal()
+        return self._idle.wait(max(0.0, timeout))
 
     def create_plan(
         self, intent: str, steps: list[dict[str, Any]], *,
