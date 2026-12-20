@@ -67,6 +67,12 @@ class AgentController:
         "consolidation.extract_candidates", "consolidation.analyze_candidates",
         "consolidation.review_candidate", "memory_intake.review_candidate",
     }
+    READ_ONLY_ACTIONS = frozenset({
+        "system.info", "system.time", "json.parse",
+        "workspace.list", "workspace.read",
+        "file.list", "file.stat", "file.read",
+        "backup.list", "backup.verify", "memory.retention.preview",
+    })
     ACTION_GUIDE = {
         "goal.create": {"title": "string", "description": "string?", "desired_outcome": "string?", "parent_goal_id": "UUID?"},
         "goal.update": {"goal_id": "UUID", "title": "string?", "description": "string?", "desired_outcome": "string?"},
@@ -205,6 +211,66 @@ class AgentController:
         self._done.set()
         self._closed = False
 
+    def _component_for_action(self, action_type: str) -> str | None:
+        if action_type.startswith("goal."):
+            return "goals.goal_service"
+        if action_type.startswith("task."):
+            return "tasks.task_service"
+        if action_type.startswith("working_memory."):
+            return "working_memory.service"
+        if action_type.startswith("memory.retention."):
+            return "memory.retention"
+        if action_type.startswith("memory_intake."):
+            return "cognition.memory_intake"
+        if action_type.startswith("memory."):
+            return "memory.memory_service"
+        if action_type.startswith("concept."):
+            return "knowledge.concept_service"
+        if action_type.startswith("consolidation."):
+            return "knowledge.consolidation_service"
+        if action_type.startswith("attention."):
+            return "attention.attention_service"
+        if action_type == "system.info":
+            return "tools.system_info"
+        if action_type == "system.time":
+            return "tools.system_time"
+        if action_type == "json.parse":
+            return "tools.json_parser"
+        if action_type.startswith("workspace."):
+            return "tools.workspace"
+        if action_type.startswith("file."):
+            return "tools.file_sandbox"
+        if action_type.startswith("backup."):
+            return "tools.project_backup"
+        if action_type == "sandbox.execute":
+            return "tools.restricted_sandbox"
+        if action_type == "feedback.record":
+            return "cognition.feedback"
+        return None
+
+    def capability_catalog(self) -> list[dict[str, str]]:
+        """Build the model-visible catalog from the live Runtime registry, not a truncated prompt snapshot."""
+        registered = {item.component_id for item in self.runtime.registry.all()}
+        catalog = []
+        for action_type in sorted(self.ACTIONS):
+            component_id = self._component_for_action(action_type)
+            if component_id and component_id in registered:
+                catalog.append({
+                    "action_type": action_type,
+                    "component_id": component_id,
+                    "description": self.ACTION_LABELS.get(action_type, action_type),
+                    "arguments": self.ACTION_GUIDE.get(action_type, {}),
+                    "permission": (
+                        "always_confirm" if action_type in self.ALWAYS_CONFIRM_ACTIONS
+                        else "read_only" if action_type in self.READ_ONLY_ACTIONS
+                        else "user_opt_in"
+                    ),
+                })
+        return catalog
+
+    def available_action_types(self) -> set[str]:
+        return {item["action_type"] for item in self.capability_catalog()}
+
     @property
     def is_busy(self) -> bool:
         with self._lock:
@@ -280,6 +346,42 @@ class AgentController:
         if request_id is not None:
             self.llm.cancel(request_id)
 
+    def propose_if_needed(self, user_intent: str) -> ActionProposal | None:
+        """Semantically route any user turn; return None when no tool is warranted."""
+        with self._lock:
+            if self._closed:
+                raise AgentPolicyError("Agent controller is closed")
+            if self._active:
+                raise AgentPolicyError("An agent proposal is already being generated")
+            if self.runtime.conversation.is_busy:
+                raise AgentPolicyError("Finish or cancel the chat request before routing an action")
+            if getattr(self.runtime, "autonomy_scheduler", None) is not None and self.runtime.autonomy_scheduler.is_active:
+                raise AgentPolicyError("Stop autonomous execution before routing a separate chat action")
+            self._active = True
+            self._done.clear()
+            self._active_request_id = str(uuid4())
+            self._active_cancel = Event()
+            request_id = self._active_request_id
+            cancel_event = self._active_cancel
+        try:
+            return self._propose(user_intent, request_id, cancel_event, allow_none=True)
+        finally:
+            with self._lock:
+                self._active = False
+                self._active_request_id = None
+                self._active_cancel = None
+                self._done.set()
+
+    def execute_read_only(self, proposal_id: str) -> object:
+        """Execute only an explicitly allowlisted read-only proposal without a confirmation dialog."""
+        with self._lock:
+            proposal = self._pending.get(proposal_id)
+            if proposal is None:
+                raise AgentPolicyError("Proposal is missing, expired or already consumed")
+            if proposal.action_type not in self.READ_ONLY_ACTIONS:
+                raise AgentPolicyError("This capability is not classified as read-only")
+        return self.execute(proposal_id, approved=True)
+
     def propose(self, user_intent: str) -> ActionProposal:
         with self._lock:
             if self._closed:
@@ -305,7 +407,10 @@ class AgentController:
                 self._active_cancel = None
                 self._done.set()
 
-    def _propose(self, user_intent: str, request_id: str, cancel_event: Event) -> ActionProposal:
+    def _propose(
+        self, user_intent: str, request_id: str, cancel_event: Event,
+        *, allow_none: bool = False,
+    ) -> ActionProposal | None:
         intent = user_intent.strip()
         if not intent or len(intent) > 12000:
             raise ValueError("Action intent must contain 1..12000 characters")
@@ -313,17 +418,19 @@ class AgentController:
             raise AgentPolicyError("Chronicle must be connected before proposing an action")
         if self.runtime.cognitive_cycle.snapshot()["state"] != "stopped":
             raise AgentPolicyError("Stop the cognitive cycle before requesting an agent action")
+        catalog = self.capability_catalog()
+        available_actions = [item["action_type"] for item in catalog]
         prompt = (
-            "Подготовь ровно одно предложение действия для NEUROCORE. "
+            "Подготовь ровно одно предложение действия для NEUROCORE. " 
             "Не выполняй действие и не утверждай, что оно уже выполнено. "
             "Верни только один JSON-объект без Markdown и без текста до/после. "
             "Схема: {"
             "\"action_type\": string, \"arguments\": object, "
             "\"intent\": string, \"rationale\": string, "
             "\"expected_effect\": string, \"risk\": \"low\"|\"medium\"|\"high\"}. "
-            f"Разрешённые action_type: {', '.join(sorted(self.ACTIONS))}. "
-            f"Всегда требующие подтверждения действия: {', '.join(sorted(self.ALWAYS_CONFIRM_ACTIONS))}. "
-            f"Схемы аргументов: {json.dumps(self.ACTION_GUIDE, ensure_ascii=False, sort_keys=True)}. "
+            f"Реальный каталог зарегистрированных Runtime-возможностей (единственный источник полномочий): {json.dumps(catalog, ensure_ascii=False, sort_keys=True)}. "
+            f"Доступные action_type: {', '.join(available_actions)}. "
+            f"Схемы аргументов: {json.dumps({key: self.ACTION_GUIDE[key] for key in available_actions}, ensure_ascii=False, sort_keys=True)}. " 
             "Создавай только одно действие за предложение. Для переходов статуса указывай ожидаемый текущий статус. "
             "Для связей всегда указывай основание. Маршрутизация означает только публикацию запроса, не подтверждение обработки. "
             "Если действие не требуется или фактов недостаточно, верни "
@@ -354,6 +461,8 @@ class AgentController:
                 "Хроника не предложила действие",
                 {"intent": proposal.intent, "rationale": proposal.rationale},
             )
+            if allow_none:
+                return None
             raise AgentPolicyError(proposal.rationale or "No safe action was proposed")
         with self._lock:
             while len(self._pending) >= 20:
@@ -383,8 +492,8 @@ class AgentController:
         action_type = raw["action_type"]
         if not isinstance(action_type, str):
             raise AgentPolicyError("Action type must be a string")
-        if action_type != "none" and action_type not in self.ACTIONS:
-            raise AgentPolicyError(f"Action type is not allowed: {action_type!r}")
+        if action_type != "none" and action_type not in self.available_action_types():
+            raise AgentPolicyError(f"Action type is not registered or allowed by Runtime: {action_type!r}")
         if not isinstance(raw["arguments"], dict):
             raise AgentPolicyError("Action arguments must be an object")
         text_fields = ("intent", "rationale", "expected_effect", "risk")
