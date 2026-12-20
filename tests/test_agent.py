@@ -241,5 +241,53 @@ class AgentControllerTests(unittest.TestCase):
         self.runtime.registry.validate_dependencies()
 
 
+    def test_agent_can_query_read_only_system_diagnostics(self):
+        self.set_payload(proposal("system.info", {}))
+        action = self.runtime.agent.propose("Покажи системную информацию")
+        result = self.runtime.agent.execute(action.proposal_id, approved=True)
+        self.assertIn("os", result)
+        self.assertIn("memory_bytes", result)
+        self.assertFalse(result["privacy"]["hostname_included"])
+
+    def test_agent_can_parse_json_without_executing_contents(self):
+        self.set_payload(proposal("json.parse", {"text": '{"ok":true,"items":[1,2]}'}))
+        action = self.runtime.agent.propose("Разбери этот JSON")
+        result = self.runtime.agent.execute(action.proposal_id, approved=True)
+        self.assertEqual(result, {"ok": True, "items": [1, 2]})
+
+    def test_workspace_write_always_requires_explicit_confirmation(self):
+        self.set_payload(proposal("workspace.write", {
+            "path": "project/hello.py",
+            "content": "print('hello')\\n",
+        }))
+        action = self.runtime.agent.propose("Создай файл в рабочей зоне")
+        self.assertIn("workspace.write", self.runtime.agent.ALWAYS_CONFIRM_ACTIONS)
+        with self.assertRaises(AgentPolicyError):
+            self.runtime.agent.execute(action.proposal_id, approved=False)
+        result = self.runtime.agent.execute(action.proposal_id, approved=True)
+        self.assertEqual(result["path"], "project/hello.py")
+        self.assertEqual(self.runtime.workspace.read_text("project/hello.py"), "print('hello')\\n")
+        with self.assertRaises(AgentPolicyError):
+            self.runtime.agent.set_auto_allowed("workspace.write", True)
+
+    def test_workspace_read_and_list_are_scoped_to_workspace(self):
+        self.runtime.workspace.write_text("project/README.md", "# In workspace")
+        self.set_payload(proposal("workspace.read", {"path": "project/README.md"}))
+        read_action = self.runtime.agent.propose("Прочитай README")
+        result = self.runtime.agent.execute(read_action.proposal_id, approved=True)
+        self.assertEqual(result["content"], "# In workspace")
+        self.set_payload(proposal("workspace.list", {"path": "project"}))
+        list_action = self.runtime.agent.propose("Покажи файлы проекта")
+        listed = self.runtime.agent.execute(list_action.proposal_id, approved=True)
+        self.assertEqual([item["path"] for item in listed], ["project/README.md"])
+
+    def test_workspace_agent_action_cannot_escape_configured_root(self):
+        self.set_payload(proposal("workspace.read", {"path": "../outside.txt"}))
+        action = self.runtime.agent.propose("Прочитай файл за пределами рабочей зоны")
+        from neurocore.tools.workspace import WorkspaceError
+        with self.assertRaises(WorkspaceError):
+            self.runtime.agent.execute(action.proposal_id, approved=True)
+
+
 if __name__ == "__main__":
     unittest.main()
