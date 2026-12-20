@@ -148,6 +148,86 @@ class OperationLedger:
         return plan
 
 
+class OutcomeEvaluator:
+    """Checks supported postconditions against actual Runtime state."""
+
+    COMPONENT_ID = "cognition.outcome_evaluator"
+
+    def __init__(self, runtime) -> None:
+        self.runtime = runtime
+
+    def verify(self, step: dict[str, Any], result: Any) -> dict[str, Any]:
+        action = step["action_type"]
+        args = step["arguments"]
+        result_id = ExecutionPlanService._result_id(result)
+        try:
+            if action == "task.create" and result_id:
+                observed = self.runtime.tasks.get_task(result_id)
+                return {"status": "verified", "check": "task_exists", "observed_id": observed.task_id}
+            if action == "goal.create" and result_id:
+                observed = self.runtime.goals.get_goal(result_id)
+                return {"status": "verified", "check": "goal_exists", "observed_id": observed.goal_id}
+            if action == "working_memory.create_context" and result_id:
+                observed = self.runtime.working_memory.get_context(result_id)
+                return {"status": "verified", "check": "context_exists", "observed_id": observed.context_id}
+            if action == "working_memory.add_text" and result_id:
+                observed = self.runtime.working_memory.get_item(result_id)
+                return {"status": "verified", "check": "working_item_exists", "observed_id": observed.item_id}
+            if action == "working_memory.add_memory_reference" and result_id:
+                observed = self.runtime.working_memory.get_item(result_id)
+                valid = observed.memory_id == args["memory_id"]
+                return {"status": "verified" if valid else "failed",
+                        "check": "memory_reference_matches", "observed_memory_id": observed.memory_id}
+            if action == "working_memory.set_context_status":
+                observed = self.runtime.working_memory.get_context(args["context_id"])
+                valid = observed.status == args["status"]
+                return {"status": "verified" if valid else "failed",
+                        "check": "context_status", "observed_status": observed.status}
+            if action == "working_memory.select_context":
+                observed = self.runtime.working_memory.get_current_context()
+                valid = observed is not None and observed.context_id == args["context_id"]
+                return {"status": "verified" if valid else "failed",
+                        "check": "current_context", "observed_context_id": observed.context_id if observed else None}
+            if action == "working_memory.set_priority":
+                observed = self.runtime.working_memory.get_item(args["item_id"])
+                valid = abs(observed.priority - float(args["priority"])) < 1e-9
+                return {"status": "verified" if valid else "failed",
+                        "check": "working_item_priority", "observed_priority": observed.priority}
+            if action == "working_memory.remove_item":
+                observed = self.runtime.working_memory.get_item(args["item_id"])
+                valid = observed.status == "removed"
+                return {"status": "verified" if valid else "failed",
+                        "check": "working_item_removed", "observed_status": observed.status}
+            if action == "memory.create" and result_id:
+                observed = self.runtime.memory.get(result_id)
+                return {"status": "verified", "check": "memory_exists", "observed_id": observed.memory_id}
+            if action == "memory.update":
+                observed = self.runtime.memory.get(args["memory_id"])
+                valid = observed.content == args["content"]
+                return {"status": "verified" if valid else "failed",
+                        "check": "memory_content", "observed_id": observed.memory_id}
+            if action == "concept.create" and result_id:
+                observed = self.runtime.knowledge.get_concept(result_id)
+                return {"status": "verified", "check": "concept_exists", "observed_id": observed.concept_id}
+            if action == "memory_intake.review_candidate":
+                observed = self.runtime.memory_intake.get(args["candidate_id"])
+                valid = observed.status == args["decision"]
+                return {"status": "verified" if valid else "failed",
+                        "check": "memory_candidate_decision", "observed_status": observed.status,
+                        "promoted_memory_id": observed.promoted_memory_id}
+        except Exception as exc:
+            return {
+                "status": "failed", "check": "runtime_postcondition",
+                "error": f"{type(exc).__name__}: {str(exc)[:500]}",
+            }
+        return {
+            "status": "unverified",
+            "check": "no_deterministic_postcondition",
+            "reason": f"No read-only postcondition verifier is registered for {action}.",
+            "result_id": result_id,
+        }
+
+
 class ExecutionPlanService:
     COMPONENT_ID = "cognition.execution_planner"
 
@@ -283,9 +363,13 @@ class ExecutionPlanService:
             result = self.runtime.agent._execute_planned_action(
                 plan_id=plan_id, step=step, approved_by=step["approved_by"],
             )
+            verification = self.runtime.outcome_evaluator.verify(step, result)
+            safe_result = self._safe_result(result)
+            safe_result["outcome_verification"] = verification
             return self.ledger.finish_step(
-                plan_id, step_id, succeeded=True,
-                result=self._safe_result(result), result_id=self._result_id(result),
+                plan_id, step_id, succeeded=verification["status"] != "failed",
+                result=safe_result, result_id=self._result_id(result),
+                error=verification.get("error") or verification.get("reason"),
             )
         except Exception as exc:
             self.ledger.finish_step(
