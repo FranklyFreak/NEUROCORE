@@ -46,6 +46,8 @@ class WorkspaceService:
             resolved.relative_to(self._root)
         except ValueError as exc:
             raise WorkspaceError("Path escapes the configured workspace") from exc
+        if resolved == self._root and not allow_root:
+            raise WorkspaceError("A file path inside the workspace is required")
         return resolved
 
     @classmethod
@@ -102,7 +104,10 @@ class WorkspaceService:
         self._validate_text_file(path)
         if not isinstance(content, str):
             raise WorkspaceError("File content must be text")
-        encoded = content.encode("utf-8")
+        try:
+            encoded = content.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise WorkspaceError("File content contains invalid Unicode") from exc
         if len(encoded) > self.MAX_TEXT_BYTES:
             raise WorkspaceError("File exceeds the configured write limit")
         if path.exists() and not overwrite:
