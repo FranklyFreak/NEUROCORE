@@ -243,7 +243,7 @@ class CognitiveCycleTab(QWidget):
         answer = QMessageBox.question(
             self, "Создать резервную копию",
             f"Создать и проверить ZIP-копию проекта «{name}»?\\n\\n"
-            "Из архива исключаются секреты, .git, виртуальные окружения и зависимости.",
+            "Из архива исключаются известные секретные файлы (.env, ключи/сертификаты), .git, виртуальные окружения и зависимости. Проверь конфигурационные файлы на токены вручную.",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
