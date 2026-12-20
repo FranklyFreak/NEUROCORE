@@ -186,7 +186,7 @@ class ExecutionPlanService:
                 "arguments": raw.get("arguments", {}),
                 "intent": raw.get("intent") or intent,
                 "rationale": raw.get("rationale") or rationale or "Шаг утверждён в составе плана",
-                "expected_effect": raw.get("expected_effect") or "",
+                "expected_effect": raw.get("expected_effect") or "Выполнить согласованный шаг плана",
                 "risk": raw.get("risk") or "medium",
             }
             proposal = self.runtime.agent._validate_proposal(proposal_data)
@@ -196,7 +196,9 @@ class ExecutionPlanService:
             if compensation_index is not None:
                 if not isinstance(compensation_index, int) or not 0 <= compensation_index < index:
                     raise PlanPolicyError("Compensation must reference an earlier step")
-                if compensation_index not in dependencies:
+                if "depends_on" not in raw:
+                    dependencies = [compensation_index]
+                elif compensation_index not in dependencies:
                     dependencies = [*dependencies, compensation_index]
             prepared.append({
                 "step_id": step_ids[index],
