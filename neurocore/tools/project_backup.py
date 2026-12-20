@@ -264,17 +264,29 @@ class ProjectBackupService:
                 ):
                     return {"status": "failed", "reason": "Unsupported backup manifest"}
                 entries = manifest.get("files", [])
-                if not isinstance(entries, list) or len(entries) > self.MAX_FILES:
+                if (
+                    not isinstance(entries, list)
+                    or len(entries) > self.MAX_FILES
+                    or any(not isinstance(entry, dict) for entry in entries)
+                    or manifest.get("file_count") != len(entries)
+                ):
                     return {"status": "failed", "reason": "Backup manifest has an invalid file list"}
                 verified_size = 0
+                seen_paths: set[str] = set()
                 for entry in entries:
+                    if not {"path", "size_bytes", "sha256"}.issubset(entry):
+                        return {"status": "failed", "reason": "Backup manifest entry is incomplete"}
                     relative = entry.get("path")
                     if not isinstance(relative, str):
                         return {"status": "failed", "reason": "Invalid path in backup manifest"}
                     relative_path = Path(relative)
                     if relative_path.is_absolute() or ".." in relative_path.parts:
                         return {"status": "failed", "reason": "Unsafe path in backup manifest"}
-                    member = f"{manifest['project']}/{relative_path.as_posix()}"
+                    normalized_relative = relative_path.as_posix()
+                    if normalized_relative in seen_paths or normalized_relative == "NEUROCORE_BACKUP_MANIFEST.json":
+                        return {"status": "failed", "reason": "Duplicate or reserved path in backup manifest"}
+                    seen_paths.add(normalized_relative)
+                    member = f"{manifest['project']}/{normalized_relative}"
                     info = archive.getinfo(member)
                     if info.file_size > self.MAX_FILE_BYTES:
                         return {"status": "failed", "reason": f"File exceeds limit: {relative}"}
