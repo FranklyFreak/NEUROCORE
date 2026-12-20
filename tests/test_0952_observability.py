@@ -8,7 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
-from neurocore.agent import AgentPolicyError
+from neurocore.agent import ActionProposal, AgentPolicyError
 from neurocore.core.runtime import NeuroCore
 from neurocore.core.tracing import component_call
 from neurocore.cognition.understanding import InputUnderstandingService
@@ -129,6 +129,39 @@ class NeuroCore0952RegressionTests(unittest.TestCase):
         policy = self.runtime.agent.permission_policy("concept.add_alias")
         self.assertEqual(policy["mode"], "user_opt_in")
         self.assertTrue(policy["enabled"])
+
+    def test_agent_action_traces_the_real_runtime_target(self):
+        self.runtime.chronicle_connected = True
+        concept = self.runtime.knowledge.create_concept("Хроника", "test:user")
+        self.runtime.agent.set_auto_allowed("concept.add_alias", True)
+        proposal = ActionProposal(
+            proposal_id="proposal-trace-alias",
+            action_type="concept.add_alias",
+            arguments={"concept_id": concept.concept_id, "alias": "Chronicle", "rationale": "Тест трассировки"},
+            intent="Добавить вариант названия",
+            rationale="Проверка реального вызова",
+            expected_effect="У понятия появится псевдоним",
+            risk="low",
+        )
+        self.runtime.agent._pending[proposal.proposal_id] = proposal
+        self.runtime.agent.execute(proposal.proposal_id, approved=False)
+        events = self.runtime.store.recent_events(30)
+        starts = [
+            event for event in events
+            if event["event_type"] == "component.call_started"
+            and event["source_id"] == "agent.controller"
+            and event["data"].get("target_component_id") == "knowledge.concept_service"
+        ]
+        finishes = [
+            event for event in events
+            if event["event_type"] == "component.call_finished"
+            and event["source_id"] == "agent.controller"
+            and event["data"].get("target_component_id") == "knowledge.concept_service"
+        ]
+        self.assertEqual(len(starts), 1)
+        self.assertEqual(len(finishes), 1)
+        self.assertEqual(starts[0]["data"]["call_id"], finishes[0]["data"]["call_id"])
+        self.assertEqual(finishes[0]["data"]["status"], "completed")
 
     def test_high_risk_permission_explains_confirmation_requirement(self):
         policy = self.runtime.agent.permission_policy("memory.archive")

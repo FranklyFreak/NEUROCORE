@@ -167,7 +167,8 @@ class NeuroCore:
             dependencies=(
                 "conversation.service", "llm.agent_proposal_service", "goals.goal_service",
                 "tasks.task_service", "working_memory.service", "memory.memory_service",
-                "knowledge.concept_service", "attention.attention_service", "cognition.memory_intake", "core.event_bus",
+                "knowledge.concept_service", "knowledge.consolidation_service",
+                "attention.attention_service", "cognition.memory_intake", "core.event_bus",
             ),
         ),
         ComponentDescriptor(
