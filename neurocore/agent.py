@@ -114,7 +114,7 @@ class AgentController:
         "workspace.write": {"path": "relative UTF-8 file in legacy text workspace; do not use for project sandbox", "content": "UTF-8 text", "overwrite": "boolean?"},
         "file.list": {"path": "relative directory; omit or use empty string for sandbox root?", "limit": "1..500?", "recursive": "boolean?"},
         "file.stat": {"path": "relative sandbox path"},
-        "file.read": {"path": "relative sandbox file", "offset_bytes": "non-negative integer?", "length_bytes": "1..6000 bytes?; use next_offset_bytes to continue"},
+        "file.read": {"path": "relative sandbox file", "offset_bytes": "non-negative integer?", "length_bytes": "1..6000 bytes?; UTF-8 text or base64 for binary; continue from next_offset_bytes"},
         "file.write": {"path": "relative sandbox path", "content_base64": "base64 bytes", "overwrite": "boolean?"},
         "file.write_text": {"path": "relative sandbox path", "content": "UTF-8 text", "overwrite": "boolean?"},
         "file.mkdir": {"path": "relative sandbox directory", "parents": "boolean?"},
