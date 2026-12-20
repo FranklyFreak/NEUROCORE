@@ -42,6 +42,7 @@ def _audit_failures(method):
 class FileSandboxService:
     COMPONENT_ID = "tools.file_sandbox"
     MAX_FILE_BYTES = 16 * 1024 * 1024
+    MAX_READ_CHUNK_BYTES = 6000
     MAX_LIST_ITEMS = 500
     COPY_CHUNK_BYTES = 1024 * 1024
 
@@ -223,37 +224,65 @@ class FileSandboxService:
         return result
 
     @_audit_failures
-    def read(self, relative_path: str) -> dict[str, Any]:
+    def read(
+        self, relative_path: str, *, offset_bytes: int = 0,
+        length_bytes: int = MAX_READ_CHUNK_BYTES,
+    ) -> dict[str, Any]:
         self._begin()
         path = self._resolve(relative_path, must_exist=True)
-        self._ensure_safe_tree(path)
         if not path.is_file():
             raise FileSandboxError("Read target must be a regular file")
+        if isinstance(offset_bytes, bool) or not isinstance(offset_bytes, int) or offset_bytes < 0:
+            raise FileSandboxError("offset_bytes must be a non-negative integer")
+        if (
+            isinstance(length_bytes, bool) or not isinstance(length_bytes, int)
+            or not 1 <= length_bytes <= self.MAX_READ_CHUNK_BYTES
+        ):
+            raise FileSandboxError(f"length_bytes must be between 1 and {self.MAX_READ_CHUNK_BYTES}")
         size = path.stat().st_size
-        if size > self.MAX_FILE_BYTES:
-            raise FileSandboxError(f"File exceeds the {self.MAX_FILE_BYTES}-byte read limit")
+        if offset_bytes > size:
+            raise FileSandboxError("offset_bytes is beyond the end of the file")
         self._check_stop()
-        data = path.read_bytes()
+        with path.open("rb") as stream:
+            stream.seek(offset_bytes)
+            data = stream.read(length_bytes)
+        next_offset = offset_bytes + len(data)
         result = {
             "path": self._relative(path, self._root),
-            "size_bytes": len(data),
+            "size_bytes": size,
+            "offset_bytes": offset_bytes,
         }
         try:
             decoded = data.decode("utf-8")
-        except UnicodeDecodeError:
-            result.update({
-                "encoding": "base64",
-                "content_base64": base64.b64encode(data).decode("ascii"),
-                "is_binary": True,
-            })
+        except UnicodeDecodeError as exc:
+            if exc.reason == "unexpected end of data" and exc.end == len(data):
+                # Keep an incomplete UTF-8 code point for the next chunk.
+                decoded = data[:exc.start].decode("utf-8")
+                next_offset = offset_bytes + exc.start
+                result["encoding"] = "utf-8"
+                result["content_text"] = decoded
+                result["is_binary"] = False
+            else:
+                result.update({
+                    "encoding": "base64",
+                    "content_base64": base64.b64encode(data).decode("ascii"),
+                    "is_binary": True,
+                })
         else:
             result.update({
                 "encoding": "utf-8",
-                "content_text": decoded[:12000],
-                "truncated": len(decoded) > 12000,
+                "content_text": decoded,
                 "is_binary": False,
             })
-        self._audit("read", relative_path, "success", {"size_bytes": len(data), "is_binary": result["is_binary"]})
+        result.update({
+            "next_offset_bytes": next_offset,
+            "eof": next_offset >= size,
+            "truncated": next_offset < size,
+        })
+        self._audit(
+            "read", relative_path, "success",
+            {"offset_bytes": offset_bytes, "bytes_read": len(data), "next_offset_bytes": next_offset, "is_binary": result["is_binary"]},
+        )
         return result
 
     @_audit_failures
