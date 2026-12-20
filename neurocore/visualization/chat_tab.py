@@ -702,6 +702,7 @@ class ChronicleChatTab(QWidget):
             self.send_button.setEnabled(connected and not self._busy)
             self.propose_button.setEnabled(connected and not self._busy)
             self.autonomous_button.setEnabled(connected and not self._busy)
+            self.plan_button.setEnabled(connected and not self._busy)
             if not connected:
                 self.status.setText("Хроника отключена. Подключи её на вкладке «Когнитивный цикл».")
 
