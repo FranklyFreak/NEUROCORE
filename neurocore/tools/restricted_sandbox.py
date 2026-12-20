@@ -76,6 +76,13 @@ class RestrictedSandbox:
             left, right = self._expr(node.left), self._expr(node.right)
             if isinstance(node.op, ast.Pow) and (not isinstance(right, (int, float)) or abs(right) > 1000):
                 raise SandboxError("Exponent limit exceeded")
+            if isinstance(node.op, ast.Mult):
+                if isinstance(left, (str, bytes, list, tuple)) and isinstance(right, int):
+                    if len(left) * max(0, right) > self.MAX_COLLECTION_ITEMS:
+                        raise SandboxError("Multiplication would exceed the collection size limit")
+                if isinstance(right, (str, bytes, list, tuple)) and isinstance(left, int):
+                    if len(right) * max(0, left) > self.MAX_COLLECTION_ITEMS:
+                        raise SandboxError("Multiplication would exceed the collection size limit")
             return self._bounded(self._BINOPS[type(node.op)](left, right))
         if isinstance(node, ast.UnaryOp) and type(node.op) in self._UNARY:
             return self._bounded(self._UNARY[type(node.op)](self._expr(node.operand)))
