@@ -98,11 +98,13 @@ class HeartbeatService:
 
     def notify_activity(self) -> None:
         """Call on real user interaction; activity preempts unattended execution."""
-        now = time.monotonic()
+        active = self.runtime.autonomy_scheduler.is_active
         with self._lock:
+            if not self._enabled and not active:
+                return
+            now = time.monotonic()
             self._last_activity = now
             self._idle_cycle_consumed = False
-            active = self.runtime.autonomy_scheduler.is_active
             should_log = now - self._last_activity_event_at >= 30.0
             if should_log:
                 self._last_activity_event_at = now
