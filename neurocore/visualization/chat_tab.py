@@ -49,15 +49,16 @@ class _ProposalWorker(QRunnable):
 
 
 class _ClaimExtractionWorker(QRunnable):
-    def __init__(self, runtime: NeuroCore, source_text: str) -> None:
+    def __init__(self, runtime: NeuroCore, source_text: str, message_id: str | None = None) -> None:
         super().__init__()
         self.runtime = runtime
         self.source_text = source_text
+        self.message_id = message_id
         self.signals = _ChatSignals()
 
     def run(self) -> None:
         try:
-            candidates = self.runtime.memory_intake.extract_with_chronicle(self.source_text)
+            candidates = self.runtime.memory_intake.extract_with_chronicle(self.source_text, message_id=self.message_id)
             self.signals.finished.emit(candidates)
         except Exception as exc:
             self.signals.failed.emit(f"{type(exc).__name__}: {exc}")
@@ -348,11 +349,14 @@ class ChronicleChatTab(QWidget):
         if self._busy:
             return
         source_text = self.input.toPlainText().strip()
+        source_message_id = None
         if not source_text:
-            source_text = next(
-                (item.content for item in reversed(self.runtime.conversation.history()) if item.role == "user"),
-                "",
+            last_user_message = next(
+                (item for item in reversed(self.runtime.conversation.history()) if item.role == "user"),
+                None,
             )
+            source_text = last_user_message.content if last_user_message else ""
+            source_message_id = last_user_message.message_id if last_user_message else None
         if not source_text:
             self.status.setText("Введи сообщение или сначала отправь его Хронике.")
             return
@@ -366,7 +370,7 @@ class ChronicleChatTab(QWidget):
             "Ни одно воспоминание не будет сохранено без отдельного принятия."
         )
         self._update_controls()
-        worker = _ClaimExtractionWorker(self.runtime, source_text)
+        worker = _ClaimExtractionWorker(self.runtime, source_text, source_message_id)
         worker.setAutoDelete(False)
         worker.signals.finished.connect(self._on_claims_extracted)
         worker.signals.failed.connect(self._on_failed)
