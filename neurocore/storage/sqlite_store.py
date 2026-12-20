@@ -1493,8 +1493,10 @@ class SQLiteStore:
     ) -> None:
         if not isinstance(retention_limit, int) or not 2 <= retention_limit <= 100000 or retention_limit % 2:
             raise ValueError("retention_limit must be an even number between 2 and 100000")
-        if len(messages) != 2 or [item.get("role") for item in messages] != ["user", "assistant"]:
-            raise ValueError("A conversation append must contain a complete user/assistant turn")
+        if not messages or len(messages) > 2:
+            raise ValueError("A conversation append must contain one or two messages")
+        if len(messages) == 2 and [item.get("role") for item in messages] != ["user", "assistant"]:
+            raise ValueError("A two-message append must be a complete user/assistant turn")
         normalized = []
         for message in messages:
             message_id = message.get("message_id")
