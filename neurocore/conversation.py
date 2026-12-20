@@ -137,8 +137,8 @@ class ConversationService:
                 "Консервативные языковые сигналы нового сообщения (эвристика, не установленная истина):\n"
                 f"{interpretation_json}\n\n"
                 "Кандидаты воспоминаний — только предложения на проверку, не подтверждённые знания. "
-                "Не говори, что они уже сохранены как факты:\\n"
-                f"{candidate_json}\\n\\n"
+                "Не говори, что они уже сохранены как факты:\n"
+                f"{candidate_json}\n\n"
                 f"Новое сообщение пользователя:\n{user_text}"
             )
             if not self.runtime.model_request_lock.acquire(blocking=False):
