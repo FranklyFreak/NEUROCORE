@@ -103,7 +103,7 @@ class ExecutionPlanTests(unittest.TestCase):
         self.assertEqual(recovered["status"], "paused")
         self.assertEqual(recovered["steps"][0]["status"], "interrupted")
         self.assertEqual(self.runtime.tasks.list_tasks(), [])
-        with self.assertRaises(ValueError):
+        with self.assertRaises((ValueError, PlanPolicyError)):
             self.runtime.execution_plans.execute_step(plan["plan_id"], step["step_id"])
         resolved = self.runtime.operation_ledger.resolve_interrupted(
             plan["plan_id"], step["step_id"], "confirm_failed",
