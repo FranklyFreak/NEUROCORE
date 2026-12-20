@@ -781,6 +781,9 @@ class AgentController:
                 elif proposal.action_type == "sandbox.execute":
                     result = self.runtime.sandbox.execute(args["source"])
                 elif proposal.action_type == "feedback.record":
+                    source_message = self.runtime.store.get_conversation_message(args["message_id"])
+                    if source_message is None or source_message.get("role") != "user":
+                        raise AgentPolicyError("Feedback must reference a persisted user message")
                     result = self.runtime.feedback.record(
                         args["message_id"], args["rating"], note=args.get("note", ""),
                     )
