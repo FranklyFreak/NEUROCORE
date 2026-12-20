@@ -154,6 +154,7 @@ class ChronicleCapabilities0951Tests(unittest.TestCase):
             "consolidation.extract_candidates",
             "consolidation.analyze_candidates",
             "consolidation.review_candidate",
+            "memory_intake.review_candidate",
         ):
             with self.subTest(action_type=action_type):
                 with self.assertRaises(AgentPolicyError):
