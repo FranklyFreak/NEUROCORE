@@ -186,5 +186,17 @@ class ExecutionPlanTests(unittest.TestCase):
         self.assertEqual(self.runtime.tasks.list_tasks(), [])
         self.assertEqual(self.runtime.operation_ledger.get_plan(plan["plan_id"])["plan_id"], plan["plan_id"])
 
+
+    def test_runtime_global_stop_pauses_unstarted_plan_without_execution(self):
+        plan = self.runtime.execution_plans.create_plan(
+            "План для глобальной остановки",
+            [{"action_type": "task.create", "arguments": {"title": "Не создавать автоматически"}}],
+        )
+        self.runtime.request_global_stop()
+        stopped = self.runtime.operation_ledger.get_plan(plan["plan_id"])
+        self.assertEqual(stopped["status"], "paused")
+        self.assertTrue(stopped["stop_requested"])
+        self.assertEqual(self.runtime.tasks.list_tasks(), [])
+
 if __name__ == "__main__":
     unittest.main()
