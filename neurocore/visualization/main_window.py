@@ -851,7 +851,8 @@ class MainWindow(QMainWindow):
         recent_lines = activity.get("recent", [])
         activity_text = (
             f"\n\nРЕАЛЬНЫЕ ОБРАЩЕНИЯ КОМПОНЕНТА\n"
-            f"Исходящие вызовы: {activity.get('outgoing', 0)} · входящие: {activity.get('incoming', 0)}\n"
+            f"Состояние активности: {'активен' if component_id in self.active_ids else 'ожидает'}\n"
+            f"Вызовы в последних событиях: исходящие {activity.get('outgoing', 0)} · входящие {activity.get('incoming', 0)}\n"
             + ("\n".join(f"  • {line}" for line in recent_lines) if recent_lines else "  Пока нет зарегистрированных межкомпонентных вызовов.")
         )
         self.details.setPlainText(
