@@ -33,8 +33,8 @@ class FileSandboxServiceTests(unittest.TestCase):
         self.service.write("src/a.dat", base64.b64encode(b"payload").decode("ascii"))
         self.service.copy("src", "copy")
         self.assertEqual(
-            base64.b64decode(self.service.read("copy/a.dat")["content_base64"]),
-            b"payload",
+            self.service.read("copy/a.dat")["content_text"],
+            "payload",
         )
         self.service.move("copy/a.dat", "copy/b.dat")
         self.service.rename("copy/b.dat", "renamed.bin")
@@ -55,7 +55,7 @@ class FileSandboxServiceTests(unittest.TestCase):
         with self.assertRaises(FileSandboxError):
             self.service.write("note.txt", base64.b64encode(b"second").decode("ascii"))
         self.service.write("note.txt", base64.b64encode(b"second").decode("ascii"), overwrite=True)
-        self.assertEqual(base64.b64decode(self.service.read("note.txt")["content_base64"]), b"second")
+        self.assertEqual(self.service.read("note.txt")["content_text"], "second")
 
     def test_rejects_absolute_traversal_and_drive_paths(self):
         for path in ("../outside.txt", "/etc/passwd", "C:\\Windows\\win.ini", "\\\\server\\share\\x"):
