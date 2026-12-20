@@ -428,9 +428,6 @@ class AgentController:
             "feedback.record": ({"message_id", "rating", "note"}, {"message_id", "rating"}),
             "memory.retention.preview": ({"older_than_days", "importance_below"}, set()),
             "memory.retention.archive": ({"memory_ids", "older_than_days", "importance_below"}, {"memory_ids"}),
-            "feedback.record": ({"message_id", "rating", "note"}, {"message_id", "rating"}),
-            "memory.retention.preview": ({"older_than_days", "importance_below"}, set()),
-            "memory.retention.archive": ({"memory_ids", "older_than_days", "importance_below"}, {"memory_ids"}),
         }
         if action_type == "none":
             if args:
