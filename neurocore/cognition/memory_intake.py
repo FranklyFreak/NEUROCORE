@@ -185,6 +185,8 @@ class MemoryIntakeService:
                     continue
                 if raw["polarity"] not in {"positive", "negative"}:
                     continue
+                if heuristic.contains_negation and raw["polarity"] != "negative":
+                    continue
                 if raw["temporal_relation"] not in allowed_temporal:
                     continue
                 if not isinstance(raw["correction_intent"], bool):
@@ -207,7 +209,7 @@ class MemoryIntakeService:
                     evidence_quote=quote,
                     confidence=round(float(confidence), 3),
                     temporal_relation=raw["temporal_relation"],
-                    correction_intent=raw["correction_intent"],
+                    correction_intent=(raw["correction_intent"] or "correction" in heuristic.categories),
                     extraction_method="chronicle_structured_parse",
                 ))
             understanding = MessageUnderstanding(
@@ -217,7 +219,7 @@ class MemoryIntakeService:
                 temporal_markers=tuple(dict.fromkeys(
                     claim.temporal_marker for claim in claims if claim.temporal_marker
                 )),
-                contains_negation=any(claim.polarity == "negative" for claim in claims),
+                contains_negation=heuristic.contains_negation or any(claim.polarity == "negative" for claim in claims),
                 contains_question=heuristic.contains_question,
                 confidence=round(sum(item.confidence for item in claims) / len(claims), 3) if claims else 0.0,
                 claims=tuple(claims),
