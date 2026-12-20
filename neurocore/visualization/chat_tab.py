@@ -348,15 +348,15 @@ class ChronicleChatTab(QWidget):
     def extract_claims(self) -> None:
         if self._busy:
             return
-        source_text = self.input.toPlainText().strip()
-        source_message_id = None
-        if not source_text:
-            last_user_message = next(
-                (item for item in reversed(self.runtime.conversation.history()) if item.role == "user"),
-                None,
-            )
-            source_text = last_user_message.content if last_user_message else ""
-            source_message_id = last_user_message.message_id if last_user_message else None
+        if self.input.toPlainText().strip():
+            self.status.setText("Сначала отправь сообщение Хронике, чтобы у извлекаемых утверждений был сохранённый источник.")
+            return
+        last_user_message = next(
+            (item for item in reversed(self.runtime.conversation.history()) if item.role == "user"),
+            None,
+        )
+        source_text = last_user_message.content if last_user_message else ""
+        source_message_id = last_user_message.message_id if last_user_message else None
         if not source_text:
             self.status.setText("Введи сообщение или сначала отправь его Хронике.")
             return
