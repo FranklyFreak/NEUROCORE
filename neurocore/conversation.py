@@ -40,6 +40,7 @@ class ConversationService:
         max_turns: int = 20,
         max_message_chars: int = 8000,
         max_history_chars: int = 10000,
+        max_persisted_messages: int = 20000,
     ) -> None:
         if not 1 <= max_turns <= 100:
             raise ValueError("max_turns must be between 1 and 100")
@@ -53,7 +54,17 @@ class ConversationService:
         self.max_turns = max_turns
         self.max_message_chars = max_message_chars
         self.max_history_chars = max_history_chars
-        self._messages: list[ChatMessage] = []
+        if not isinstance(max_persisted_messages, int) or not 2 <= max_persisted_messages <= 100000:
+            raise ValueError("max_persisted_messages must be between 2 and 100000")
+        self.max_persisted_messages = max_persisted_messages
+        restored = self.runtime.store.list_conversation_messages(limit=max_turns * 2)
+        self._messages: list[ChatMessage] = [
+            ChatMessage(
+                message_id=item["message_id"], role=item["role"],
+                content=item["content"], created_at=item["created_at"],
+            )
+            for item in restored
+        ]
         self._lock = RLock()
         self._active_request_id: str | None = None
         self._active_cancel: Event | None = None
@@ -74,8 +85,8 @@ class ConversationService:
         with self._lock:
             if self._active_request_id is not None:
                 raise ConversationBusyError("Cannot clear conversation during an active request")
-            count = len(self._messages)
             self._messages.clear()
+            count = self.runtime.store.clear_conversation_messages()
         self.runtime.emit(
             "conversation.history_cleared", self.COMPONENT_ID,
             "История диалога с Хроникой очищена", {"deleted_messages": count},
@@ -156,6 +167,19 @@ class ConversationService:
             assistant_message = ChatMessage(
                 str(uuid4()), "assistant", response.text,
                 datetime.now(timezone.utc).isoformat(),
+            )
+            self.runtime.store.append_conversation_messages(
+                [
+                    {
+                        "message_id": user_message.message_id, "role": user_message.role,
+                        "content": user_message.content, "created_at": user_message.created_at,
+                    },
+                    {
+                        "message_id": assistant_message.message_id, "role": assistant_message.role,
+                        "content": assistant_message.content, "created_at": assistant_message.created_at,
+                    },
+                ],
+                retention_limit=self.max_persisted_messages,
             )
             with self._lock:
                 self._messages.extend((user_message, assistant_message))
