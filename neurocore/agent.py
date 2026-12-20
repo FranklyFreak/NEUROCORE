@@ -51,9 +51,11 @@ class AgentController:
         "consolidation.review_candidate", "memory_intake.review_candidate",
         "system.info", "json.parse", "workspace.list", "workspace.read", "workspace.write",
         "backup.list", "backup.verify", "backup.create", "sandbox.execute",
+        "feedback.record", "memory.retention.preview", "memory.retention.archive",
     }
     ALWAYS_CONFIRM_ACTIONS = {
         "workspace.write", "backup.create", "sandbox.execute",
+        "feedback.record", "memory.retention.archive",
         "goal.update", "goal.transition",
         "task.transition", "task.assign_goal", "task.unassign_goal",
         "task.attach_context", "task.detach_context",
@@ -106,6 +108,9 @@ class AgentController:
         "backup.verify": {"backup_name": "backup ZIP file name"},
         "backup.create": {"project": "registered project name"},
         "sandbox.execute": {"source": "restricted Python subset; no imports, files, network, processes or reflection"},
+        "feedback.record": {"message_id": "persisted conversation message UUID", "rating": "important|not_important|accurate|inaccurate", "note": "string?"},
+        "memory.retention.preview": {"older_than_days": "1..36500?", "importance_below": "0..1?"},
+        "memory.retention.archive": {"memory_ids": "explicit memory UUID list", "older_than_days": "1..36500?", "importance_below": "0..1?"},
     }
     ACTION_LABELS = {
         "goal.create": "Создавать цели",
@@ -420,6 +425,12 @@ class AgentController:
             "backup.verify": ({"backup_name"}, {"backup_name"}),
             "backup.create": ({"project"}, {"project"}),
             "sandbox.execute": ({"source"}, {"source"}),
+            "feedback.record": ({"message_id", "rating", "note"}, {"message_id", "rating"}),
+            "memory.retention.preview": ({"older_than_days", "importance_below"}, set()),
+            "memory.retention.archive": ({"memory_ids", "older_than_days", "importance_below"}, {"memory_ids"}),
+            "feedback.record": ({"message_id", "rating", "note"}, {"message_id", "rating"}),
+            "memory.retention.preview": ({"older_than_days", "importance_below"}, set()),
+            "memory.retention.archive": ({"memory_ids", "older_than_days", "importance_below"}, {"memory_ids"}),
         }
         if action_type == "none":
             if args:
@@ -437,7 +448,7 @@ class AgentController:
             "link_id", "concept_id", "alias", "relation_type", "source_concept_id",
             "target_concept_id", "transition", "expected_status", "rationale", "reason",
             "destination_component_id", "status", "event_date", "candidate_id", "decision",
-            "text", "path", "content", "project", "backup_name", "source",
+            "text", "path", "content", "project", "backup_name", "source", "message_id", "rating", "note",
         }
         for key, value in args.items():
             if key in string_fields:
@@ -483,6 +494,14 @@ class AgentController:
                 not isinstance(tag, str) or not tag.strip() or len(tag) > 80 for tag in tags
             ):
                 raise AgentPolicyError("Tags must be a list of at most 20 short non-empty strings")
+        if "memory_ids" in args:
+            memory_ids = args["memory_ids"]
+            if not isinstance(memory_ids, list) or not 1 <= len(memory_ids) <= 500 or len(set(memory_ids)) != len(memory_ids) or any(
+                not isinstance(item, str) or not item.strip() for item in memory_ids
+            ):
+                raise AgentPolicyError("memory_ids must contain 1..500 unique non-empty strings")
+        if "rating" in args and args["rating"] not in {"important", "not_important", "accurate", "inaccurate"}:
+            raise AgentPolicyError("Unsupported feedback rating")
         if action_type == "goal.transition":
             if args["transition"] not in {"activate", "pause", "resume", "complete", "cancel"}:
                 raise AgentPolicyError("Unsupported goal transition")
@@ -749,6 +768,21 @@ class AgentController:
                     result = self.runtime.project_backups.backup_project(args["project"])
                 elif proposal.action_type == "sandbox.execute":
                     result = self.runtime.sandbox.execute(args["source"])
+                elif proposal.action_type == "feedback.record":
+                    result = self.runtime.feedback.record(
+                        args["message_id"], args["rating"], note=args.get("note", ""),
+                    )
+                elif proposal.action_type == "memory.retention.preview":
+                    result = self.runtime.memory_retention.preview(
+                        older_than_days=args.get("older_than_days", 30),
+                        importance_below=args.get("importance_below", 0.25),
+                    )
+                elif proposal.action_type == "memory.retention.archive":
+                    result = self.runtime.memory_retention.archive_candidates(
+                        args["memory_ids"],
+                        older_than_days=args.get("older_than_days", 30),
+                        importance_below=args.get("importance_below", 0.25),
+                    )
                 else:
                     raise AgentPolicyError("Action type is not implemented")
                 result_id = next((
