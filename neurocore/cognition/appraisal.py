@@ -27,7 +27,9 @@ class AppraisalService:
         "negative": ("грустно", "злюсь", "боюсь", "страшно", "тревожно", "устал", "скучаю"),
     }
 
-    def evaluate(self, text: str, understanding: Any) -> AppraisalResult:
+    def evaluate(
+        self, text: str, understanding: Any, *, calibration_offset: float = 0.0,
+    ) -> AppraisalResult:
         if not isinstance(text, str) or not text.strip():
             raise ValueError("Appraisal requires a non-empty message")
         categories = set(getattr(understanding, "categories", ()) or ())
@@ -73,6 +75,12 @@ class AppraisalService:
                 labels.append(f"emotion_language:{sentiment}")
                 break
 
+        if isinstance(calibration_offset, bool) or not isinstance(calibration_offset, (int, float)):
+            raise ValueError("calibration_offset must be numeric")
+        calibration_offset = max(-0.15, min(0.15, float(calibration_offset)))
+        score += calibration_offset
+        if calibration_offset:
+            reasons.append("user_feedback_calibration")
         confidence = float(getattr(understanding, "confidence", 0.35) or 0.35)
         confidence = max(0.0, min(1.0, confidence))
         salience = max(0.0, min(0.95, score))
