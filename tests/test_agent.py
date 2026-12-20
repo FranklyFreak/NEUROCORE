@@ -303,7 +303,7 @@ class AgentControllerTests(unittest.TestCase):
 
     def test_file_sandbox_write_requires_confirmation_and_read_is_read_only(self):
         self.runtime.file_sandbox = FileSandboxService(Path(self.temp_dir.name) / "sandbox")
-        payload = b"\\x00\\xffChronicle file"
+        payload = bytes([0, 255]) + b"Chronicle file"
         encoded = __import__("base64").b64encode(payload).decode("ascii")
         self.set_payload(proposal("file.write", {
             "path": "notes/chronicle.bin",
