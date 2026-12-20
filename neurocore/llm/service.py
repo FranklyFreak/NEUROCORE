@@ -40,13 +40,11 @@ class LLMService:
         if not prompt:
             raise ValueError("user_prompt cannot be empty")
         if len(prompt) > self.max_prompt_chars:
-            prefix_size = min(1000, self.max_prompt_chars // 5)
-            suffix_size = max(1000, self.max_prompt_chars - prefix_size - 80)
-            prompt = (
-                prompt[:prefix_size]
-                + "\\n[середина запроса сокращена: жёсткий лимит LLMService]\\n"
-                + prompt[-suffix_size:]
-            )
+            marker = "\\n[середина запроса сокращена: жёсткий лимит LLMService]\\n"
+            available = max(1, self.max_prompt_chars - len(marker))
+            prefix_size = min(1000, available // 5)
+            suffix_size = max(0, available - prefix_size)
+            prompt = prompt[:prefix_size] + marker + prompt[-suffix_size:]
         request_id = request_id or str(uuid4())
         prepare = getattr(self.provider, "prepare_request", None)
         discard = getattr(self.provider, "discard_request", None)
