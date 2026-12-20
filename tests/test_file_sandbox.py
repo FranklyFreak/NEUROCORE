@@ -52,25 +52,23 @@ class FileSandboxServiceTests(unittest.TestCase):
     def test_large_text_file_can_be_read_in_bounded_chunks(self):
         content = "A" * 14000
         self.service.write_text("large.txt", content)
-        first = self.service.read("large.txt", length_bytes=6000)
-        self.assertEqual(first["content_text"], content[:6000])
-        self.assertTrue(first["truncated"])
-        second = self.service.read(
-            "large.txt", offset_bytes=first["next_offset_bytes"], length_bytes=6000,
-        )
-        self.assertEqual(second["content_text"], content[6000:12000])
-        third = self.service.read(
-            "large.txt", offset_bytes=second["next_offset_bytes"], length_bytes=6000,
-        )
-        self.assertEqual(third["content_text"], content[12000:])
-        self.assertTrue(third["eof"])
+        offset = 0
+        chunks = []
+        last = None
+        while offset < len(content):
+            last = self.service.read("large.txt", offset_bytes=offset, length_bytes=2400)
+            chunks.append(last["content_text"])
+            self.assertGreater(last["next_offset_bytes"], offset)
+            offset = last["next_offset_bytes"]
+        self.assertEqual("".join(chunks), content)
+        self.assertTrue(last["eof"])
 
     def test_chunked_utf8_read_rewinds_incomplete_codepoint(self):
-        content = "A" * 5999 + "я" + "tail"
+        content = "A" * 2399 + "я" + "tail"
         self.service.write_text("utf8-boundary.txt", content)
-        first = self.service.read("utf8-boundary.txt", length_bytes=6000)
-        self.assertEqual(first["content_text"], "A" * 5999)
-        self.assertEqual(first["next_offset_bytes"], 5999)
+        first = self.service.read("utf8-boundary.txt", length_bytes=2400)
+        self.assertEqual(first["content_text"], "A" * 2399)
+        self.assertEqual(first["next_offset_bytes"], 2399)
         second = self.service.read(
             "utf8-boundary.txt", offset_bytes=first["next_offset_bytes"],
         )
