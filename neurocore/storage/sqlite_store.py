@@ -2196,14 +2196,17 @@ class SQLiteStore:
             ).fetchall()
         return [dict(row) for row in rows]
 
-    def memory_links(self, memory_id: str | None = None):
+    def memory_links(self, memory_id: str | None = None, limit: int = 1000):
         from neurocore.memory.models import MemoryLink
+        if not isinstance(limit, int) or not 1 <= limit <= 1000:
+            raise ValueError("limit must be between 1 and 1000")
         query = "SELECT * FROM memory_links"
         params: tuple[Any, ...] = ()
         if memory_id:
             query += " WHERE source_id = ? OR target_id = ?"
             params = (memory_id, memory_id)
-        query += " ORDER BY created_at ASC, link_id ASC"
+        query += " ORDER BY created_at ASC, link_id ASC LIMIT ?"
+        params += (limit,)
         with self._lock:
             rows = self._connection.execute(query, params).fetchall()
         return [MemoryLink(
@@ -2330,14 +2333,31 @@ class SQLiteStore:
             )
         return MemoryConceptLink(link_id, memory_id, concept_id, relation_type, rationale, source, created_at)
 
-    def memory_concept_links(self, concept_id: str | None = None):
+    def memory_concept_links(
+        self, concept_id: str | None = None, memory_ids: list[str] | None = None,
+        limit: int = 1000,
+    ):
         from neurocore.knowledge_models import MemoryConceptLink
+        if not isinstance(limit, int) or not 1 <= limit <= 1000:
+            raise ValueError("limit must be between 1 and 1000")
         query = "SELECT * FROM memory_concepts"
-        params: tuple[Any, ...] = ()
+        clauses = []
+        params_list: list[Any] = []
         if concept_id:
-            query += " WHERE concept_id=?"
-            params = (concept_id,)
-        query += " ORDER BY created_at, link_id"
+            clauses.append("concept_id=?")
+            params_list.append(concept_id)
+        if memory_ids is not None:
+            if not isinstance(memory_ids, list) or len(memory_ids) > 100:
+                raise ValueError("memory_ids must be a list of at most 100 IDs")
+            if not memory_ids:
+                return []
+            clauses.append("memory_id IN (" + ",".join("?" for _ in memory_ids) + ")")
+            params_list.extend(memory_ids)
+        if clauses:
+            query += " WHERE " + " AND ".join(clauses)
+        query += " ORDER BY created_at, link_id LIMIT ?"
+        params_list.append(limit)
+        params = tuple(params_list)
         with self._lock:
             rows = self._connection.execute(query, params).fetchall()
         return [MemoryConceptLink(row["link_id"], row["memory_id"], row["concept_id"],
@@ -2357,14 +2377,17 @@ class SQLiteStore:
         return ConceptRelation(relation_id, source_concept_id, target_concept_id,
                                relation_type, rationale, source, created_at)
 
-    def concept_relations(self, concept_id: str | None = None):
+    def concept_relations(self, concept_id: str | None = None, limit: int = 1000):
         from neurocore.knowledge_models import ConceptRelation
+        if not isinstance(limit, int) or not 1 <= limit <= 1000:
+            raise ValueError("limit must be between 1 and 1000")
         query = "SELECT * FROM concept_relations"
         params: tuple[Any, ...] = ()
         if concept_id:
             query += " WHERE source_concept_id=? OR target_concept_id=?"
             params = (concept_id, concept_id)
-        query += " ORDER BY created_at, relation_id"
+        query += " ORDER BY created_at, relation_id LIMIT ?"
+        params += (limit,)
         with self._lock:
             rows = self._connection.execute(query, params).fetchall()
         return [ConceptRelation(row["relation_id"], row["source_concept_id"], row["target_concept_id"],
