@@ -9,6 +9,7 @@ import re
 from dataclasses import asdict, dataclass
 from typing import Any
 from uuid import uuid4
+from datetime import datetime, timezone
 
 from neurocore.cognition.understanding import MessageUnderstanding
 from neurocore.memory.service import MemoryService
@@ -26,6 +27,11 @@ class MemoryCandidate:
     duplicate_memory_ids: tuple[str, ...]
     possible_conflict_memory_ids: tuple[str, ...]
     review_required: bool = True
+    created_at: str | None = None
+    updated_at: str | None = None
+    decision_actor: str | None = None
+    decision: str | None = None
+    promoted_memory_id: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -46,6 +52,26 @@ class MemoryIntakeService:
     @staticmethod
     def _normalize(value: str) -> str:
         return " ".join(re.findall(r"\w+", value.casefold(), flags=re.UNICODE))
+
+    @staticmethod
+    def _from_record(record: dict[str, Any]) -> MemoryCandidate:
+        return MemoryCandidate(
+            candidate_id=record["candidate_id"],
+            message_id=record["message_id"],
+            memory_type=record["memory_type"],
+            content=record["content"],
+            source=record["source"],
+            structured_claim=record["structured_claim"],
+            status=record["status"],
+            duplicate_memory_ids=tuple(record["duplicate_memory_ids"]),
+            possible_conflict_memory_ids=tuple(record["possible_conflict_memory_ids"]),
+            review_required=bool(record["review_required"]),
+            created_at=record["created_at"],
+            updated_at=record["updated_at"],
+            decision_actor=record.get("decision_actor"),
+            decision=record.get("decision"),
+            promoted_memory_id=record.get("promoted_memory_id"),
+        )
 
     def propose(self, understanding: MessageUnderstanding) -> tuple[MemoryCandidate, ...]:
         proposed: list[MemoryCandidate] = []
@@ -68,17 +94,20 @@ class MemoryIntakeService:
                     and existing_claim.get("object") != claim.object
                 ):
                     conflict_ids.append(item.memory_id)
-            candidate = MemoryCandidate(
-                candidate_id=str(uuid4()),
+            candidate_id = str(uuid4())
+            created_at = datetime.now(timezone.utc).isoformat()
+            record = self.runtime.store.create_dialogue_memory_candidate(
+                candidate_id=candidate_id,
                 message_id=understanding.message_id,
                 memory_type=memory_type,
                 content=content,
                 source=f"conversation:{understanding.message_id}",
-                structured_claim=claim.to_dict(),
-                status="pending_review",
-                duplicate_memory_ids=tuple(duplicate_ids),
-                possible_conflict_memory_ids=tuple(conflict_ids),
+                claim=claim.to_dict(),
+                duplicate_ids=duplicate_ids,
+                conflict_ids=conflict_ids,
+                created_at=created_at,
             )
+            candidate = self._from_record(record)
             proposed.append(candidate)
             self.runtime.emit(
                 "memory.candidate_proposed",
@@ -87,3 +116,44 @@ class MemoryIntakeService:
                 candidate.to_dict(),
             )
         return tuple(proposed)
+
+    def get(self, candidate_id: str) -> MemoryCandidate:
+        return self._from_record(self.runtime.store.get_dialogue_memory_candidate(candidate_id))
+
+    def list_pending(self, limit: int = 100) -> tuple[MemoryCandidate, ...]:
+        records = self.runtime.store.list_dialogue_memory_candidates(limit=limit)
+        return tuple(self._from_record(record) for record in records)
+
+    def review(
+        self, candidate_id: str, decision: str, *, actor: str = "user:desktop_interface",
+    ) -> MemoryCandidate:
+        candidate, memory, applied = self.runtime.store.review_dialogue_memory_candidate(
+            candidate_id=candidate_id,
+            decision=decision,
+            actor=actor,
+            memory_id=str(uuid4()),
+        )
+        if applied:
+            if memory is not None:
+                self.memory._emit(
+                    "memory.created",
+                    memory.memory_id,
+                    "Создано подтверждённое воспоминание из диалогового кандидата",
+                    {
+                        "memory_type": memory.memory_type,
+                        "source": memory.source,
+                        "dialogue_candidate_id": candidate_id,
+                    },
+                )
+            self.runtime.emit(
+                "memory.candidate_reviewed",
+                self.COMPONENT_ID,
+                "Пользователь рассмотрел предложение воспоминания",
+                {
+                    "candidate_id": candidate_id,
+                    "decision": decision,
+                    "actor": actor,
+                    "promoted_memory_id": candidate.get("promoted_memory_id"),
+                },
+            )
+        return self._from_record(candidate)
