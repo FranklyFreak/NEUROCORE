@@ -271,14 +271,14 @@ class MigrationTests(unittest.TestCase):
                     store._connection.execute(
                         "SELECT value FROM metadata WHERE key='schema_version'"
                     ).fetchone()[0],
-                    "15",
+                    "16",
                 )
                 self.assertEqual(store.get_memory(memory_id).content, "Сохраняемая запись")
                 self.assertEqual(store.get_working_context(context_id)["name"], "Старый контекст")
                 self.assertEqual(store.get_working_item(item_id)["content"], "Старый рабочий элемент")
                 self.assertEqual(
                     store._connection.execute(
-                        "SELECT COUNT(*) FROM schema_migrations WHERE version IN (8,9,10,11,12,13,14,15)"
+                        "SELECT COUNT(*) FROM schema_migrations WHERE version IN (8,9,10,11,12,13,14,15,16)"
                     ).fetchone()[0],
                     8,
                 )
@@ -309,7 +309,7 @@ class MigrationTests(unittest.TestCase):
                 backup.close()
 
             # Each sequential migration has its own verified pre-step checkpoint.
-            for version in (10, 11, 12, 13, 14):
+            for version in (10, 11, 12, 13, 14, 15):
                 step_backups = list(data_dir.glob(
                     f"neurocore.sqlite3.pre-migration-v{version}-*.bak"
                 ))
@@ -329,7 +329,7 @@ class MigrationTests(unittest.TestCase):
             reopened = SQLiteStore(path)
             reopened.close()
             self.assertEqual(
-                len(list(data_dir.glob("neurocore.sqlite3.pre-migration-*.bak"))), 6
+                len(list(data_dir.glob("neurocore.sqlite3.pre-migration-*.bak"))), 7
             )
 
     def test_failed_migration_rolls_back_schema_and_version(self):
@@ -1040,6 +1040,79 @@ class MigrationTests(unittest.TestCase):
             finally:
                 check.close()
 
+
+    def _create_schema15_database(self, data_dir):
+        with patch.object(SQLiteStore, "SCHEMA_VERSION", 15):
+            runtime = NeuroCore(data_dir)
+            memory = runtime.memory.create("semantic", "Существующая память до миграции", "test:migration")
+            runtime.close()
+        return data_dir / "neurocore.sqlite3", memory.memory_id
+
+    def test_schema15_to16_adds_dialogue_candidate_storage_and_verified_backup(self):
+        with TemporaryDirectory() as temp:
+            data_dir = Path(temp)
+            path, memory_id = self._create_schema15_database(data_dir)
+            store = SQLiteStore(path)
+            try:
+                self.assertEqual(
+                    store._connection.execute(
+                        "SELECT value FROM metadata WHERE key='schema_version'"
+                    ).fetchone()[0],
+                    "16",
+                )
+                self.assertEqual(store.get_memory(memory_id).content, "Существующая память до миграции")
+                self.assertEqual(
+                    store._connection.execute(
+                        "SELECT COUNT(*) FROM dialogue_memory_candidates"
+                    ).fetchone()[0],
+                    0,
+                )
+                self.assertEqual(store._connection.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+                self.assertEqual(store._connection.execute("PRAGMA foreign_key_check").fetchall(), [])
+            finally:
+                store.close()
+            backups = list(data_dir.glob("neurocore.sqlite3.pre-migration-v15-*.bak"))
+            self.assertEqual(len(backups), 1)
+            backup = sqlite3.connect(backups[0])
+            try:
+                self.assertEqual(backup.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+                self.assertEqual(backup.execute("PRAGMA foreign_key_check").fetchall(), [])
+                self.assertEqual(
+                    backup.execute("SELECT value FROM metadata WHERE key='schema_version'").fetchone()[0],
+                    "15",
+                )
+                self.assertIsNone(backup.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='dialogue_memory_candidates'"
+                ).fetchone())
+            finally:
+                backup.close()
+
+    def test_schema15_to16_failure_rolls_back_candidate_table_and_version(self):
+        with TemporaryDirectory() as temp:
+            data_dir = Path(temp)
+            path, _memory_id = self._create_schema15_database(data_dir)
+            original = SQLiteStore._migrate_15_to_16
+
+            def fail_after_schema_change(store):
+                original(store)
+                raise RuntimeError("injected dialogue candidate migration failure")
+
+            with patch.object(SQLiteStore, "_migrate_15_to_16", fail_after_schema_change):
+                with self.assertRaisesRegex(RuntimeError, "injected dialogue candidate migration failure"):
+                    SQLiteStore(path)
+            check = sqlite3.connect(path)
+            try:
+                self.assertEqual(
+                    check.execute("SELECT value FROM metadata WHERE key='schema_version'").fetchone()[0],
+                    "15",
+                )
+                self.assertIsNone(check.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='dialogue_memory_candidates'"
+                ).fetchone())
+                self.assertEqual(check.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+                self.assertEqual(check.execute("PRAGMA foreign_key_check").fetchall(), [])
+            finally:
+                check.close()
 
 if __name__ == "__main__":
     unittest.main()
