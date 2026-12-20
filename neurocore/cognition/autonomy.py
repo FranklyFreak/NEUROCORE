@@ -38,6 +38,7 @@ class AutonomyScheduler:
         "workspace.read",
         "backup.list",
         "backup.verify",
+        "memory.retention.preview",
     })
 
     def __init__(
