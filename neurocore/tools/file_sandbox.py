@@ -12,6 +12,7 @@ import os
 import shutil
 import stat as stat_module
 import threading
+from functools import wraps
 from datetime import datetime, timezone
 from pathlib import Path, PureWindowsPath
 from typing import Any
@@ -21,6 +22,23 @@ class FileSandboxError(RuntimeError):
     """Raised when a sandbox operation is invalid or outside its scope."""
 
 
+def _audit_failures(method):
+    @wraps(method)
+    def wrapped(self, *args, **kwargs):
+        try:
+            return method(self, *args, **kwargs)
+        except Exception as exc:
+            path = str(args[0]) if args else "."
+            try:
+                self._audit(method.__name__, path, "failed", {
+                    "error": f"{type(exc).__name__}: {str(exc)[:300]}",
+                })
+            except Exception:
+                pass
+            raise
+    return wrapped
+
+
 class FileSandboxService:
     COMPONENT_ID = "tools.file_sandbox"
     MAX_FILE_BYTES = 16 * 1024 * 1024
@@ -28,7 +46,10 @@ class FileSandboxService:
     COPY_CHUNK_BYTES = 1024 * 1024
 
     def __init__(self, root: Path, *, audit_path: Path | None = None) -> None:
-        self._root = Path(root).expanduser().resolve()
+        requested_root = Path(root).expanduser().absolute()
+        if self._is_reparse_point(requested_root):
+            raise FileSandboxError("Sandbox root cannot be a symbolic link or filesystem reparse point")
+        self._root = requested_root.resolve()
         self._root.mkdir(parents=True, exist_ok=True)
         if not self._root.is_dir():
             raise FileSandboxError("Sandbox root must be a directory")
@@ -43,8 +64,12 @@ class FileSandboxService:
     def request_stop(self) -> None:
         self._stop.set()
 
-    def _begin(self) -> None:
+    def reset_stop(self) -> None:
+        """Clear a previous stop only when a new user-initiated operation begins."""
         self._stop.clear()
+
+    def _begin(self) -> None:
+        self._check_stop()
 
     def _check_stop(self) -> None:
         if self._stop.is_set():
@@ -128,6 +153,7 @@ class FileSandboxService:
                     if self._is_reparse_point(child):
                         raise FileSandboxError("Operation refused: tree contains a filesystem reparse point")
 
+    @_audit_failures
     def list_entries(self, relative_dir: str = "", *, limit: int = 100, recursive: bool = False) -> list[dict[str, Any]]:
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= self.MAX_LIST_ITEMS:
             raise FileSandboxError(f"limit must be between 1 and {self.MAX_LIST_ITEMS}")
@@ -167,6 +193,7 @@ class FileSandboxService:
         self._audit("list", relative_dir or ".", "success", {"items": len(result), "recursive": recursive})
         return result
 
+    @_audit_failures
     def stat(self, relative_path: str) -> dict[str, Any]:
         self._begin()
         path = self._resolve(relative_path, must_exist=True)
@@ -183,6 +210,7 @@ class FileSandboxService:
         self._audit("stat", relative_path, "success", {"kind": result["kind"], "size_bytes": result["size_bytes"]})
         return result
 
+    @_audit_failures
     def read(self, relative_path: str) -> dict[str, Any]:
         self._begin()
         path = self._resolve(relative_path, must_exist=True)
@@ -203,6 +231,7 @@ class FileSandboxService:
         self._audit("read", relative_path, "success", {"size_bytes": len(data)})
         return result
 
+    @_audit_failures
     def write(self, relative_path: str, content_base64: str, *, overwrite: bool = False) -> dict[str, Any]:
         self._begin()
         path = self._resolve(relative_path)
@@ -236,6 +265,7 @@ class FileSandboxService:
         self._audit("write", relative_path, "success", {"size_bytes": len(data), "overwritten": overwrite})
         return {"path": self._relative(path, self._root), "size_bytes": len(data), "overwritten": overwrite}
 
+    @_audit_failures
     def mkdir(self, relative_path: str, *, parents: bool = False) -> dict[str, Any]:
         self._begin()
         path = self._resolve(relative_path)
@@ -244,6 +274,39 @@ class FileSandboxService:
         self._audit("mkdir", relative_path, "success")
         return {"path": self._relative(path, self._root), "created": True}
 
+    def _copy_entry(self, source: Path, destination: Path) -> None:
+        self._check_stop()
+        if self._is_reparse_point(source):
+            raise FileSandboxError("Copy refused: source contains a filesystem reparse point")
+        if source.is_dir():
+            destination.mkdir()
+            for child in source.iterdir():
+                self._copy_entry(child, destination / child.name)
+            shutil.copystat(source, destination, follow_symlinks=False)
+            return
+        with source.open("rb") as src, destination.open("xb") as dst:
+            while True:
+                self._check_stop()
+                chunk = src.read(self.COPY_CHUNK_BYTES)
+                if not chunk:
+                    break
+                dst.write(chunk)
+            dst.flush()
+            os.fsync(dst.fileno())
+        shutil.copystat(source, destination, follow_symlinks=False)
+
+    def _delete_entry(self, path: Path) -> None:
+        self._check_stop()
+        if self._is_reparse_point(path):
+            raise FileSandboxError("Delete refused: filesystem reparse points are forbidden")
+        if path.is_dir():
+            for child in path.iterdir():
+                self._delete_entry(child)
+            path.rmdir()
+        else:
+            path.unlink()
+
+    @_audit_failures
     def delete(self, relative_path: str, *, recursive: bool = False) -> dict[str, Any]:
         self._begin()
         path = self._resolve(relative_path, must_exist=True)
@@ -252,7 +315,7 @@ class FileSandboxService:
             if any(path.iterdir()) and not recursive:
                 raise FileSandboxError("Directory is not empty; recursive=true is required")
             if recursive:
-                shutil.rmtree(path)
+                self._delete_entry(path)
             else:
                 path.rmdir()
         else:
@@ -260,41 +323,45 @@ class FileSandboxService:
         self._audit("delete", relative_path, "success", {"recursive": recursive})
         return {"path": relative_path, "deleted": True}
 
+    @_audit_failures
     def copy(self, source: str, destination: str, *, overwrite: bool = False) -> dict[str, Any]:
         self._begin()
         src = self._resolve(source, must_exist=True)
         dst = self._resolve(destination)
         self._ensure_safe_tree(src)
+        if src == dst or (src.is_dir() and dst.is_relative_to(src)):
+            raise FileSandboxError("Source and destination must be distinct; destination cannot be inside source")
         if dst.exists() and not overwrite:
             raise FileSandboxError("Destination exists; explicit overwrite is required")
         if dst.exists():
             self.delete(destination, recursive=True)
         dst.parent.mkdir(parents=True, exist_ok=True)
         self._check_stop()
-        if src.is_dir():
-            shutil.copytree(src, dst, symlinks=False)
-        else:
-            shutil.copy2(src, dst)
+        self._copy_entry(src, dst)
         self._resolve(destination, must_exist=True)
         self._audit("copy", source, "success", {"destination": destination})
         return {"source": source, "destination": destination, "copied": True}
 
+    @_audit_failures
     def move(self, source: str, destination: str, *, overwrite: bool = False) -> dict[str, Any]:
         self._begin()
         src = self._resolve(source, must_exist=True)
         dst = self._resolve(destination)
         self._ensure_safe_tree(src)
+        if src == dst or (src.is_dir() and dst.is_relative_to(src)):
+            raise FileSandboxError("Source and destination must be distinct; destination cannot be inside source")
         if dst.exists() and not overwrite:
             raise FileSandboxError("Destination exists; explicit overwrite is required")
         if dst.exists():
             self.delete(destination, recursive=True)
         dst.parent.mkdir(parents=True, exist_ok=True)
         self._check_stop()
-        shutil.move(str(src), str(dst))
+        os.replace(src, dst)
         self._resolve(destination, must_exist=True)
         self._audit("move", source, "success", {"destination": destination})
         return {"source": source, "destination": destination, "moved": True}
 
+    @_audit_failures
     def rename(self, relative_path: str, new_name: str, *, overwrite: bool = False) -> dict[str, Any]:
         if not isinstance(new_name, str) or not new_name.strip() or new_name in {".", ".."} or any(ch in new_name for ch in ("/", "\\", "\x00")):
             raise FileSandboxError("new_name must be one safe path segment")
