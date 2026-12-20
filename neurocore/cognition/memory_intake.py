@@ -155,6 +155,13 @@ class MemoryIntakeService:
                 and "preference_or_rule" not in heuristic.categories
             )
         )
+        if unsafe_source:
+            self.runtime.emit(
+                "memory.candidate_extraction_skipped", self.COMPONENT_ID,
+                "Сообщение не подходит для извлечения фактических воспоминаний",
+                {"message_id": source_message_id, "categories": list(heuristic.categories)},
+            )
+            return ()
         cancel_event = Event()
         with self._lock:
             if self._closed:
