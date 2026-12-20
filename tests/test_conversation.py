@@ -283,10 +283,13 @@ class ConversationServiceTests(unittest.TestCase):
                 "subject": "user", "predicate": "lives_in", "object": "Рига",
             }},
         )
-        self.runtime.conversation.send("Раньше я живу в Таллине.")
+        self.runtime.conversation.send("Раньше я жил в Таллине.")
         candidate = self.runtime.memory_intake.list_pending()[0]
         self.assertNotIn(current.memory_id, candidate.supersedes_memory_ids)
         self.assertNotIn(current.memory_id, candidate.possible_conflict_memory_ids)
+        self.assertEqual(candidate.structured_claim["temporal_relation"], "past")
+        self.assertIsNotNone(candidate.structured_claim["reported_at"])
+        self.assertEqual(candidate.structured_claim["temporal_policy"], "preserve_history_no_automatic_overwrite")
 
 if __name__ == "__main__":
     unittest.main()
