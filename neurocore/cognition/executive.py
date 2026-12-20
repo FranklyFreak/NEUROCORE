@@ -256,7 +256,7 @@ class ExecutionPlanService:
         if not isinstance(request_key, str) or not request_key.strip() or len(request_key) > 200:
             raise ValueError("Plan idempotency key must contain 1..200 characters")
         existing_plans = self.ledger.list_plans(limit=100)
-        if any(plan["status"] in {"draft", "active", "paused"} for plan in existing_plans):
+        if any(plan["status"] in {"draft", "active", "paused"} and plan["idempotency_key"] != request_key for plan in existing_plans):
             raise PlanPolicyError("An unfinished execution plan already exists; resume or cancel it first")
         plan_id = str(uuid5(NAMESPACE_URL, f"neurocore-plan:{request_key}"))
         step_ids = [
