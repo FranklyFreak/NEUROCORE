@@ -27,7 +27,14 @@ class OperationLedger:
     def __init__(self, runtime) -> None:
         self.runtime = runtime
         self.store = runtime.store
-        recovered = self.store.recover_running_execution_steps(_now())
+        self.available = (
+            self.store.has_table("execution_plans")
+            and self.store.has_table("execution_plan_steps")
+        )
+        recovered = (
+            self.store.recover_running_execution_steps(_now())
+            if self.available else []
+        )
         for item in recovered:
             self.runtime.emit(
                 "execution.step_interrupted", self.COMPONENT_ID,
@@ -35,13 +42,20 @@ class OperationLedger:
                 item,
             )
 
+    def _require_available(self) -> None:
+        if not self.available:
+            raise PlanPolicyError("Execution ledger schema is not available in this Runtime")
+
     def get_plan(self, plan_id: str) -> dict[str, Any]:
+        self._require_available()
         return self.store.get_execution_plan(plan_id)
 
     def list_plans(self, limit: int = 100) -> list[dict[str, Any]]:
+        self._require_available()
         return self.store.list_execution_plans(limit)
 
     def approve_step(self, plan_id: str, step_id: str, actor: str) -> dict[str, Any]:
+        self._require_available()
         actor = actor.strip() if isinstance(actor, str) else ""
         if not actor:
             raise ValueError("An approving actor is required")
@@ -54,6 +68,7 @@ class OperationLedger:
         return plan
 
     def start_step(self, plan_id: str, step_id: str) -> dict[str, Any]:
+        self._require_available()
         plan = self.store.start_execution_step(plan_id, step_id, _now())
         step = next(item for item in plan["steps"] if item["step_id"] == step_id)
         self.runtime.emit(
@@ -69,6 +84,7 @@ class OperationLedger:
         result: dict[str, Any] | None = None, result_id: str | None = None,
         error: str | None = None,
     ) -> dict[str, Any]:
+        self._require_available()
         plan = self.store.finish_execution_step(
             plan_id, step_id, succeeded=succeeded, result=result,
             result_id=result_id, error=error, completed_at=_now(),
@@ -88,6 +104,7 @@ class OperationLedger:
         return plan
 
     def request_stop(self, plan_id: str) -> dict[str, Any]:
+        self._require_available()
         plan = self.store.request_execution_stop(plan_id, _now())
         self.runtime.emit(
             "execution.stop_requested", self.COMPONENT_ID,
@@ -97,6 +114,7 @@ class OperationLedger:
         return plan
 
     def resume(self, plan_id: str) -> dict[str, Any]:
+        self._require_available()
         plan = self.store.resume_execution_plan(plan_id, _now())
         self.runtime.emit(
             "execution.plan_resumed", self.COMPONENT_ID,
@@ -105,6 +123,7 @@ class OperationLedger:
         return plan
 
     def cancel(self, plan_id: str) -> dict[str, Any]:
+        self._require_available()
         plan = self.store.cancel_execution_plan(plan_id, _now())
         self.runtime.emit(
             "execution.plan_cancelled", self.COMPONENT_ID,
@@ -116,6 +135,7 @@ class OperationLedger:
         self, plan_id: str, step_id: str, resolution: str, *,
         actor: str, observed_result_id: str | None = None, note: str,
     ) -> dict[str, Any]:
+        self._require_available()
         plan = self.store.resolve_interrupted_execution_step(
             plan_id, step_id, resolution, actor, observed_result_id, note, _now(),
         )
@@ -141,6 +161,8 @@ class ExecutionPlanService:
         created_by: str = "user:desktop_interface",
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
+        if not self.ledger.available:
+            raise PlanPolicyError("Execution ledger schema is not available in this Runtime")
         intent = intent.strip() if isinstance(intent, str) else ""
         if not intent or len(intent) > 12000:
             raise ValueError("Plan intent must contain 1..12000 characters")
