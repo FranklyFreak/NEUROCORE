@@ -27,6 +27,7 @@ from neurocore.conversation import ConversationService
 from neurocore.cognition.understanding import InputUnderstandingService
 from neurocore.cognition.memory_intake import MemoryIntakeService
 from neurocore.agent import AgentController
+from neurocore.cognition.executive import OperationLedger, ExecutionPlanService
 
 
 class NeuroCore:
@@ -165,6 +166,16 @@ class NeuroCore:
             ),
         ),
         ComponentDescriptor(
+            component_id="cognition.operation_ledger", name="Operation Ledger", area="Executive Function",
+            component_type="service", description="Persists plan approvals, execution checkpoints, results and interrupted-operation recovery.",
+            dependencies=("storage.sqlite_store", "core.event_bus"),
+        ),
+        ComponentDescriptor(
+            component_id="cognition.execution_planner", name="Execution Planner", area="Executive Function",
+            component_type="service", description="Validates bounded multi-step plans and executes one separately approved step at a time.",
+            dependencies=("agent.controller", "cognition.operation_ledger", "core.event_bus"),
+        ),
+        ComponentDescriptor(
             component_id="cognition.cycle_service", name="Cognitive Cycle Service", area="Cognition",
             component_type="service", description="Runs bounded explicit reflection cycles; scheduler is stopped until explicit start.",
             dependencies=("llm.llm_service", "core.event_bus"),
@@ -256,6 +267,8 @@ class NeuroCore:
             max_prompt_chars=20000,
         )
         self.agent = AgentController(self, self.agent_llm)
+        self.operation_ledger = OperationLedger(self)
+        self.execution_plans = ExecutionPlanService(self, self.operation_ledger)
         self.chronicle_connected = False
         self._closed = False
         self._register_initial_components()
