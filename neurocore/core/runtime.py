@@ -252,10 +252,6 @@ class NeuroCore:
             component_type="service", description="Parses bounded JSON data without evaluating or executing its contents.",
         ),
         ComponentDescriptor(
-            component_id="tools.workspace", name="Scoped Workspace", area="Agent Capabilities",
-            component_type="service", description="Reads, lists and writes allowlisted UTF-8 text files only inside a dedicated workspace; no shell or code execution.",
-        ),
-        ComponentDescriptor(
             component_id="tools.project_backup", name="Project Backup", area="Agent Capabilities",
             component_type="service", description="Creates and verifies ZIP backups only for user-registered project directories, excluding known secret-file patterns and generated dependencies.",
         ),
