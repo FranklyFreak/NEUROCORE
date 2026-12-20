@@ -369,7 +369,7 @@ class ExecutionPlanService:
             return self.ledger.finish_step(
                 plan_id, step_id, succeeded=verification["status"] != "failed",
                 result=safe_result, result_id=self._result_id(result),
-                error=verification.get("error") or verification.get("reason"),
+                error=verification.get("error") if verification["status"] == "failed" else None,
             )
         except Exception as exc:
             self.ledger.finish_step(
