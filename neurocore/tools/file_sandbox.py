@@ -158,6 +158,7 @@ class FileSandboxService:
                 self._check_stop()
                 base = Path(current)
                 for name in dirs + files:
+                    self._check_stop()
                     child = base / name
                     if self._is_reparse_point(child):
                         raise FileSandboxError("Operation refused: tree contains a filesystem reparse point")
@@ -182,6 +183,7 @@ class FileSandboxService:
             base = Path(current)
             dirs[:] = [name for name in dirs if not self._is_reparse_point(base / name)]
             for name in sorted(dirs + files):
+                self._check_stop()
                 child = base / name
                 if self._is_reparse_point(child):
                     continue
