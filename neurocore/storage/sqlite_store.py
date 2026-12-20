@@ -1110,7 +1110,7 @@ class SQLiteStore:
         from datetime import datetime, timezone
 
         self._connection.execute(
-            """CREATE TABLE agent_action_permissions (
+            """CREATE TABLE IF NOT EXISTS agent_action_permissions (
                 action_type TEXT PRIMARY KEY,
                 enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),
                 updated_at TEXT NOT NULL,
