@@ -280,7 +280,7 @@ class MigrationTests(unittest.TestCase):
                     store._connection.execute(
                         "SELECT COUNT(*) FROM schema_migrations WHERE version IN (8,9,10,11,12,13,14,15,16)"
                     ).fetchone()[0],
-                    8,
+                    9,
                 )
                 self.assertIn("task_id", {
                     row[1] for row in store._connection.execute("PRAGMA table_info(working_contexts)")
