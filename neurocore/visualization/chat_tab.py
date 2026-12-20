@@ -41,6 +41,19 @@ class _ChatWorker(QRunnable):
                 if proposal is not None and proposal.action_type in self.runtime.agent.READ_ONLY_ACTIONS:
                     executed_action = proposal.action_type
                     tool_result = self.runtime.agent.execute_read_only(proposal.proposal_id)
+                    if (
+                        executed_action == "file.read"
+                        and isinstance(tool_result, dict)
+                        and tool_result.get("is_binary")
+                    ):
+                        tool_result = {
+                            "path": tool_result.get("path"),
+                            "size_bytes": tool_result.get("size_bytes"),
+                            "encoding": "base64",
+                            "is_binary": True,
+                            "bytes_read": True,
+                            "note": "Binary bytes were read successfully. Raw base64 is intentionally not inserted into the conversational prompt.",
+                        }
                     proposal = None
             except Exception as exc:
                 proposal_error = f"{type(exc).__name__}: {exc}"
