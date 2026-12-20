@@ -24,6 +24,10 @@ class WorkspaceService:
         "secrets.json", "id_rsa", "id_ed25519",
     })
     BLOCKED_SUFFIXES = frozenset({".pem", ".key", ".p12", ".pfx", ".crt"})
+    EXCLUDED_DIRS = frozenset({
+        ".git", ".venv", "venv", "node_modules", "__pycache__",
+        "dist", "build", "target", ".cache",
+    })
 
     def __init__(self, root: Path, *, config_path: Path | None = None) -> None:
         self._default_root = Path(root).expanduser().resolve()
@@ -102,24 +106,33 @@ class WorkspaceService:
         if not directory.is_dir():
             raise WorkspaceError("Workspace directory does not exist")
         result: list[dict[str, Any]] = []
-        for path in sorted(directory.rglob("*")):
-            if len(result) >= limit:
-                break
-            if path.is_symlink() or not path.is_file() or any(part.startswith(".") for part in path.relative_to(self._root).parts):
-                continue
-            try:
-                self._validate_text_file(path)
-                resolved = path.resolve()
-                resolved.relative_to(self._root)
-                stat = resolved.stat()
-            except (WorkspaceError, OSError, ValueError):
-                continue
-            result.append({
-                "path": resolved.relative_to(self._root).as_posix(),
-                "size_bytes": int(stat.st_size),
-                "modified_at": int(stat.st_mtime),
-            })
-        return result
+        for current_dir, dirnames, filenames in os.walk(directory, followlinks=False):
+            base = Path(current_dir)
+            dirnames[:] = [
+                name for name in dirnames
+                if not name.startswith(".")
+                and name.casefold() not in self.EXCLUDED_DIRS
+                and not (base / name).is_symlink()
+            ]
+            for name in sorted(filenames):
+                if len(result) >= limit:
+                    return result
+                path = base / name
+                if path.is_symlink() or name.startswith("."):
+                    continue
+                try:
+                    self._validate_text_file(path)
+                    resolved = path.resolve()
+                    resolved.relative_to(self._root)
+                    stat = resolved.stat()
+                except (WorkspaceError, OSError, ValueError):
+                    continue
+                result.append({
+                    "path": resolved.relative_to(self._root).as_posix(),
+                    "size_bytes": int(stat.st_size),
+                    "modified_at": int(stat.st_mtime),
+                })
+        return sorted(result, key=lambda item: item["path"])
 
     def read_text(self, relative_path: str) -> str:
         path = self._resolve(relative_path)
