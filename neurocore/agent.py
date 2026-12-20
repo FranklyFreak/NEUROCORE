@@ -55,7 +55,7 @@ class AgentController:
         "working_memory.set_context_status", "working_memory.clear_focus",
         "working_memory.remove_item", "working_memory.route_item",
         "memory.update", "memory.archive", "memory.associate", "memory.reclassify_association",
-        "concept.add_alias", "concept.link_memory", "concept.relate",
+        "concept.link_memory", "concept.relate",
         "consolidation.extract_candidates", "consolidation.analyze_candidates",
         "consolidation.review_candidate", "memory_intake.review_candidate",
     }
@@ -177,6 +177,21 @@ class AgentController:
             return False
         with self._lock:
             return action_type in self._auto_allowed
+
+    def permission_policy(self, action_type: str) -> dict[str, str | bool]:
+        if action_type not in self.ACTIONS:
+            raise AgentPolicyError(f"Unknown action permission: {action_type!r}")
+        if action_type in self.ALWAYS_CONFIRM_ACTIONS:
+            return {
+                "mode": "always_confirm", "can_auto_enable": False,
+                "enabled": False,
+                "reason": "Изменяет существующие данные или выполняет операцию повышенного риска; отдельное подтверждение обязательно.",
+            }
+        return {
+            "mode": "user_opt_in", "can_auto_enable": True,
+            "enabled": self.auto_allowed(action_type),
+            "reason": "Автоматизация разрешена только после явного включения пользователем; по умолчанию выключено.",
+        }
 
     def requires_confirmation(self, action_type: str) -> bool:
         return action_type in self.ALWAYS_CONFIRM_ACTIONS or not self.auto_allowed(action_type)

@@ -136,19 +136,31 @@ class ChronicleChatTab(QWidget):
         permissions = QGroupBox("Автономные полномочия Хроники")
         permission_layout = QVBoxLayout(permissions)
         permission_note = QLabel(
-            "По умолчанию всё выключено. Разрешения действуют только до закрытия приложения; "
-            "модель не может выдавать их себе. Операции с изменением или удалением существующих данных "
-            "всегда требуют отдельного подтверждения."
+            "Автоматизация по умолчанию выключена и действует только до закрытия приложения. "
+            "Пункты «Только с подтверждением» намеренно заблокированы защитной политикой; "
+            "это не ошибка переключателя. Модель не может выдавать разрешения самой себе."
         )
         permission_note.setWordWrap(True)
         permission_layout.addWidget(permission_note)
         self.permission_checks = {}
         for action_type, label in sorted(self.runtime.agent.ACTION_LABELS.items()):
-            checkbox = QCheckBox(f"Автоматически: {label.lower()}")
-            checkbox.setChecked(self.runtime.agent.auto_allowed(action_type))
-            if action_type in self.runtime.agent.ALWAYS_CONFIRM_ACTIONS:
+            policy = self.runtime.agent.permission_policy(action_type)
+            if policy["mode"] == "always_confirm":
+                checkbox = QCheckBox(f"Только с подтверждением: {label.lower()}")
+                checkbox.setChecked(False)
                 checkbox.setEnabled(False)
-                checkbox.setToolTip("Защитное правило: это действие всегда требует отдельного подтверждения.")
+                checkbox.setToolTip(str(policy["reason"]))
+            else:
+                checkbox = QCheckBox(f"Автоматически: {label.lower()}")
+                checkbox.setChecked(bool(policy["enabled"]))
+                checkbox.setToolTip(str(policy["reason"]))
+                checkbox.toggled.connect(
+                    lambda enabled, kind=action_type: self.runtime.agent.set_auto_allowed(kind, enabled)
+                )
+            if action_type == "concept.add_alias":
+                checkbox.setToolTip(
+                    "Разрешено включить по желанию пользователя. Добавление псевдонима будет выполняться автоматически только после явного включения."
+                )
             else:
                 checkbox.toggled.connect(
                     lambda enabled, kind=action_type: self.runtime.agent.set_auto_allowed(kind, enabled)
