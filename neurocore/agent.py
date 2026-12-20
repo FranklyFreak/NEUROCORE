@@ -49,13 +49,13 @@ class AgentController:
         "attention.recompute",
         "consolidation.extract_candidates", "consolidation.analyze_candidates",
         "consolidation.review_candidate", "memory_intake.review_candidate",
-        "system.info", "system.time", "json.parse", "workspace.list", "workspace.read", "workspace.write",
+        "system.info", "system.time", "json.parse",
         "file.list", "file.stat", "file.read", "file.write", "file.write_text", "file.mkdir", "file.delete", "file.copy", "file.move", "file.rename",
         "backup.list", "backup.verify", "backup.create", "sandbox.execute",
         "feedback.record", "memory.retention.preview", "memory.retention.archive",
     }
     ALWAYS_CONFIRM_ACTIONS = {
-        "workspace.write", "file.write", "file.write_text", "file.mkdir", "file.delete", "file.copy", "file.move", "file.rename",
+        "file.write", "file.write_text", "file.mkdir", "file.delete", "file.copy", "file.move", "file.rename",
         "backup.create", "sandbox.execute", "feedback.record", "memory.retention.archive",
         "goal.update", "goal.transition",
         "task.transition", "task.assign_goal", "task.unassign_goal",
@@ -69,7 +69,6 @@ class AgentController:
     }
     READ_ONLY_ACTIONS = frozenset({
         "system.info", "system.time", "json.parse",
-        "workspace.list", "workspace.read",
         "file.list", "file.stat", "file.read",
         "backup.list", "backup.verify", "memory.retention.preview",
     })
@@ -109,10 +108,7 @@ class AgentController:
         "system.info": {},
         "system.time": {},
         "json.parse": {"text": "JSON text, maximum 1 MB"},
-        "workspace.list": {"path": "relative directory in legacy text workspace; do not use for project sandbox?", "limit": "1..500?"},
-        "workspace.read": {"path": "relative UTF-8 file in legacy text workspace; do not use for project sandbox"},
-        "workspace.write": {"path": "relative UTF-8 file in legacy text workspace; do not use for project sandbox", "content": "UTF-8 text", "overwrite": "boolean?"},
-        "file.list": {"path": "relative directory; omit or use empty string for sandbox root?", "limit": "1..500?", "recursive": "boolean?"},
+         "file.list": {"path": "relative directory; omit or use empty string for sandbox root?", "limit": "1..500?", "recursive": "boolean?"},
         "file.stat": {"path": "relative sandbox path"},
         "file.read": {"path": "relative sandbox file", "offset_bytes": "non-negative integer?", "length_bytes": "1..2400 bytes?; UTF-8 text or base64 for binary; continue from next_offset_bytes"},
         "file.write": {"path": "relative sandbox path", "content_base64": "base64 bytes", "overwrite": "boolean?"},
@@ -166,10 +162,7 @@ class AgentController:
         "system.info": "Получать безопасную сводку характеристик системы",
         "system.time": "Получать фактическое локальное время и часовой пояс компьютера",
         "json.parse": "Разбирать ограниченный JSON без исполнения содержимого",
-        "workspace.list": "Просматривать файлы в legacy UTF-8 рабочей зоне (не проектная песочница)",
-        "workspace.read": "Читать UTF-8 файлы в legacy рабочей зоне (не проектная песочница)",
-        "workspace.write": "Изменять UTF-8 файлы в legacy рабочей зоне (не проектная песочница)",
-        "file.list": "Просматривать файлы и папки проекта в файловой песочнице",
+         "file.list": "Просматривать файлы и папки проекта в файловой песочнице",
         "file.stat": "Получать свойства файла или папки в файловой песочнице",
         "file.read": "Читать файлы любого типа из файловой песочницы",
         "file.write": "Создавать и изменять файлы любого типа в файловой песочнице",
@@ -239,9 +232,7 @@ class AgentController:
             return "tools.system_time"
         if action_type == "json.parse":
             return "tools.json_parser"
-        if action_type.startswith("workspace."):
-            return "tools.workspace"
-        if action_type.startswith("file."):
+         if action_type.startswith("file."):
             return "tools.file_sandbox"
         if action_type.startswith("backup."):
             return "tools.project_backup"
@@ -574,10 +565,7 @@ class AgentController:
             "system.info": (set(), set()),
             "system.time": (set(), set()),
             "json.parse": ({"text"}, {"text"}),
-            "workspace.list": ({"path", "limit"}, set()),
-            "workspace.read": ({"path"}, {"path"}),
-            "workspace.write": ({"path", "content", "overwrite"}, {"path", "content"}),
-            "file.list": ({"path", "limit", "recursive"}, set()),
+             "file.list": ({"path", "limit", "recursive"}, set()),
             "file.stat": ({"path"}, {"path"}),
             "file.read": ({"path", "offset_bytes", "length_bytes"}, {"path"}),
             "file.write": ({"path", "content_base64", "overwrite"}, {"path", "content_base64"}),
@@ -947,17 +935,7 @@ class AgentController:
                     result = self.runtime.system_time.snapshot()
                 elif proposal.action_type == "json.parse":
                     result = self.runtime.json_parser.parse(args["text"])
-                elif proposal.action_type == "workspace.list":
-                    result = self.runtime.workspace.list_files(
-                        args.get("path", ""), limit=args.get("limit", 100),
-                    )
-                elif proposal.action_type == "workspace.read":
-                    result = {"path": args["path"], "content": self.runtime.workspace.read_text(args["path"])}
-                elif proposal.action_type == "workspace.write":
-                    result = self.runtime.workspace.write_text(
-                        args["path"], args["content"], overwrite=args.get("overwrite", False),
-                    )
-                elif proposal.action_type == "file.list":
+                 elif proposal.action_type == "file.list":
                     result = self.runtime.file_sandbox.list_entries(
                         args.get("path", ""), limit=args.get("limit", 100),
                         recursive=args.get("recursive", False),
