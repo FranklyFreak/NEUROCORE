@@ -50,10 +50,10 @@ class AgentController:
         "consolidation.extract_candidates", "consolidation.analyze_candidates",
         "consolidation.review_candidate", "memory_intake.review_candidate",
         "system.info", "json.parse", "workspace.list", "workspace.read", "workspace.write",
-        "backup.list", "backup.verify", "backup.create",
+        "backup.list", "backup.verify", "backup.create", "sandbox.execute",
     }
     ALWAYS_CONFIRM_ACTIONS = {
-        "workspace.write", "backup.create",
+        "workspace.write", "backup.create", "sandbox.execute",
         "goal.update", "goal.transition",
         "task.transition", "task.assign_goal", "task.unassign_goal",
         "task.attach_context", "task.detach_context",
@@ -105,6 +105,7 @@ class AgentController:
         "backup.list": {"project": "registered project name?"},
         "backup.verify": {"backup_name": "backup ZIP file name"},
         "backup.create": {"project": "registered project name"},
+        "sandbox.execute": {"source": "restricted Python subset; no imports, files, network, processes or reflection"},
     }
     ACTION_LABELS = {
         "goal.create": "Создавать цели",
@@ -418,6 +419,7 @@ class AgentController:
             "backup.list": ({"project"}, set()),
             "backup.verify": ({"backup_name"}, {"backup_name"}),
             "backup.create": ({"project"}, {"project"}),
+            "sandbox.execute": ({"source"}, {"source"}),
         }
         if action_type == "none":
             if args:
@@ -435,7 +437,7 @@ class AgentController:
             "link_id", "concept_id", "alias", "relation_type", "source_concept_id",
             "target_concept_id", "transition", "expected_status", "rationale", "reason",
             "destination_component_id", "status", "event_date", "candidate_id", "decision",
-            "text", "path", "content", "project", "backup_name",
+            "text", "path", "content", "project", "backup_name", "source",
         }
         for key, value in args.items():
             if key in string_fields:
@@ -444,7 +446,8 @@ class AgentController:
                 if value is not None and not isinstance(value, str):
                     raise AgentPolicyError(f"Invalid string argument: {key}")
                 limit = (
-                    1_000_000 if key in {"text", "content"}
+                    20_000 if key == "source"
+                    else 1_000_000 if key in {"text", "content"}
                     else 1024 if key == "path"
                     else 256 if key.endswith("_id")
                     else 8000
@@ -558,6 +561,7 @@ class AgentController:
                 else "tools.json_parser" if action_type == "json.parse"
                 else "tools.workspace" if action_type.startswith("workspace.")
                 else "tools.project_backup" if action_type.startswith("backup.")
+                else "tools.restricted_sandbox" if action_type == "sandbox.execute"
                 else None
             )
             if target_component_id is None:
@@ -743,6 +747,8 @@ class AgentController:
                     result = self.runtime.project_backups.verify_backup(args["backup_name"])
                 elif proposal.action_type == "backup.create":
                     result = self.runtime.project_backups.backup_project(args["project"])
+                elif proposal.action_type == "sandbox.execute":
+                    result = self.runtime.sandbox.execute(args["source"])
                 else:
                     raise AgentPolicyError("Action type is not implemented")
                 result_id = next((
