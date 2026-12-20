@@ -112,7 +112,7 @@ class AgentController:
         "workspace.list": {"path": "relative directory?", "limit": "1..500?"},
         "workspace.read": {"path": "relative workspace text file"},
         "workspace.write": {"path": "relative workspace text file", "content": "UTF-8 text", "overwrite": "boolean?"},
-        "file.list": {"path": "relative directory?", "limit": "1..500?", "recursive": "boolean?"},
+        "file.list": {"path": "relative directory; omit or use empty string for sandbox root?", "limit": "1..500?", "recursive": "boolean?"},
         "file.stat": {"path": "relative sandbox path"},
         "file.read": {"path": "relative sandbox file; result is base64"},
         "file.write": {"path": "relative sandbox path", "content_base64": "base64 bytes", "overwrite": "boolean?"},
