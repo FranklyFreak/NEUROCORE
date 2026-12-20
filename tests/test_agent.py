@@ -256,30 +256,32 @@ class AgentControllerTests(unittest.TestCase):
         result = self.runtime.agent.execute(action.proposal_id, approved=True)
         self.assertEqual(result, {"ok": True, "items": [1, 2]})
 
-    def test_workspace_write_always_requires_explicit_confirmation(self):
-        self.set_payload(proposal("workspace.write", {
+    def test_file_sandbox_text_write_always_requires_explicit_confirmation(self):
+        self.runtime.file_sandbox = FileSandboxService(Path(self.temp_dir.name) / "sandbox")
+        self.set_payload(proposal("file.write_text", {
             "path": "project/hello.py",
             "content": "print('hello')\\n",
         }))
-        action = self.runtime.agent.propose("Создай файл в рабочей зоне")
-        self.assertIn("workspace.write", self.runtime.agent.ALWAYS_CONFIRM_ACTIONS)
+        action = self.runtime.agent.propose("Создай файл в песочнице")
+        self.assertIn("file.write_text", self.runtime.agent.ALWAYS_CONFIRM_ACTIONS)
         with self.assertRaises(AgentPolicyError):
             self.runtime.agent.execute(action.proposal_id, approved=False)
         result = self.runtime.agent.execute(action.proposal_id, approved=True)
         self.assertEqual(result["path"], "project/hello.py")
-        self.assertEqual(self.runtime.workspace.read_text("project/hello.py"), "print('hello')\\n")
+        self.assertEqual(self.runtime.file_sandbox.read("project/hello.py")["content_text"], "print('hello')\\n")
         with self.assertRaises(AgentPolicyError):
-            self.runtime.agent.set_auto_allowed("workspace.write", True)
+            self.runtime.agent.set_auto_allowed("file.write_text", True)
 
-    def test_workspace_read_and_list_are_scoped_to_workspace(self):
-        self.runtime.workspace.write_text("project/README.md", "# In workspace")
-        self.set_payload(proposal("workspace.read", {"path": "project/README.md"}))
+    def test_file_read_and_list_are_scoped_to_project_sandbox(self):
+        self.runtime.file_sandbox = FileSandboxService(Path(self.temp_dir.name) / "sandbox")
+        self.runtime.file_sandbox.write_text("project/README.md", "# In sandbox")
+        self.set_payload(proposal("file.read", {"path": "project/README.md"}))
         read_action = self.runtime.agent.propose("Прочитай README")
-        result = self.runtime.agent.execute(read_action.proposal_id, approved=True)
-        self.assertEqual(result["content"], "# In workspace")
-        self.set_payload(proposal("workspace.list", {"path": "project"}))
+        result = self.runtime.agent.execute_read_only(read_action.proposal_id)
+        self.assertEqual(result["content_text"], "# In sandbox")
+        self.set_payload(proposal("file.list", {"path": "project"}))
         list_action = self.runtime.agent.propose("Покажи файлы проекта")
-        listed = self.runtime.agent.execute(list_action.proposal_id, approved=True)
+        listed = self.runtime.agent.execute_read_only(list_action.proposal_id)
         self.assertEqual([item["path"] for item in listed], ["project/README.md"])
 
     def test_semantic_router_returns_none_for_ordinary_greeting(self):
@@ -387,12 +389,13 @@ class AgentControllerTests(unittest.TestCase):
         checked = self.runtime.agent.execute(verify.proposal_id, approved=True)
         self.assertEqual(checked["status"], "verified")
 
-    def test_workspace_agent_action_cannot_escape_configured_root(self):
-        self.set_payload(proposal("workspace.read", {"path": "../outside.txt"}))
-        action = self.runtime.agent.propose("Прочитай файл за пределами рабочей зоны")
-        from neurocore.tools.workspace import WorkspaceError
-        with self.assertRaises(WorkspaceError):
-            self.runtime.agent.execute(action.proposal_id, approved=True)
+    def test_file_sandbox_action_cannot_escape_configured_root(self):
+        self.runtime.file_sandbox = FileSandboxService(Path(self.temp_dir.name) / "sandbox")
+        self.set_payload(proposal("file.read", {"path": "../outside.txt"}))
+        action = self.runtime.agent.propose("Прочитай файл за пределами песочницы")
+        from neurocore.tools.file_sandbox import FileSandboxError
+        with self.assertRaises(FileSandboxError):
+            self.runtime.agent.execute_read_only(action.proposal_id)
 
 
     def test_restricted_sandbox_action_requires_approval_and_runs_allowlisted_code(self):
