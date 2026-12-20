@@ -36,6 +36,8 @@ from neurocore.cognition.feedback import FeedbackService
 from neurocore.memory.retention import MemoryRetentionService
 from neurocore.tools.json_parser import JSONParser
 from neurocore.tools.system_info import SystemInfoService
+from neurocore.tools.system_time import SystemTimeService
+from neurocore.tools.file_sandbox import FileSandboxService
 from neurocore.tools.workspace import WorkspaceService
 from neurocore.tools.project_backup import ProjectBackupService
 from neurocore.tools.restricted_sandbox import RestrictedSandbox
@@ -238,6 +240,14 @@ class NeuroCore:
             component_type="service", description="Exposes read-only OS, CPU, memory and disk capacity diagnostics without hostnames, usernames, environment variables or network addresses.",
         ),
         ComponentDescriptor(
+            component_id="tools.system_time", name="System Time", area="Agent Capabilities",
+            component_type="service", description="Returns the actual local wall-clock time and timezone of the NEUROCORE host.",
+        ),
+        ComponentDescriptor(
+            component_id="tools.file_sandbox", name="Project File Sandbox", area="Agent Capabilities",
+            component_type="service", description="Performs audited file and directory operations inside the fixed project sandbox only; no arbitrary shell or process execution.",
+        ),
+        ComponentDescriptor(
             component_id="tools.json_parser", name="JSON Parser", area="Agent Capabilities",
             component_type="service", description="Parses bounded JSON data without evaluating or executing its contents.",
         ),
@@ -264,7 +274,13 @@ class NeuroCore:
         self.store = SQLiteStore(self.data_dir / "neurocore.sqlite3")
         self.persona = PersonaProfileService(self.data_dir, self)
         self.system_info = SystemInfoService(self.data_dir)
+        self.system_time = SystemTimeService()
         self.json_parser = JSONParser()
+        project_root = Path(__file__).resolve().parents[2]
+        self.file_sandbox = FileSandboxService(
+            project_root / "sandbox",
+            audit_path=self.data_dir / "file_sandbox_audit.jsonl",
+        )
         self.workspace = WorkspaceService(
             self.data_dir / "workspace",
             config_path=self.data_dir / "workspace_root.txt",
@@ -490,6 +506,7 @@ class NeuroCore:
         self.execution_plans.cancel_proposal()
         self.heartbeat.disable(reason="global_stop")
         self.autonomy_scheduler.request_stop()
+        self.file_sandbox.request_stop()
         self.memory_intake.cancel_extraction()
         self.cognitive_cycle.request_stop()
         if self.operation_ledger.available:
