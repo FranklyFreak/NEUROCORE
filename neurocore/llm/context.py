@@ -366,22 +366,22 @@ class CognitiveContextBuilder:
             if current.associations:
                 current = replace(current, associations=current.associations[:-1])
                 continue
-            if current.retrieved_memories:
-                current = replace(current, retrieved_memories=current.retrieved_memories[:-1])
-                continue
-            if current.working_items:
-                current = replace(current, working_items=current.working_items[:-1])
-                continue
+            # Component topology and aggregate lists are descriptive metadata.
+            # Trim them before discarding directly retrieved memory evidence.
             state = dict(current.system_state)
-            for key in ("pending_dialogue_memory_candidates", "registered_concepts",
-                        "registered_components", "open_tasks", "active_goals", "active_contexts"):
+            for key in ("registered_components", "registered_concepts", "open_tasks",
+                        "active_goals", "active_contexts", "pending_dialogue_memory_candidates"):
                 values = state.get(key)
                 if isinstance(values, list) and values:
                     state[key] = values[:-1]
                     current = replace(current, system_state=state)
                     break
             else:
-                if current.system_identity.get("user_profile"):
+                if current.retrieved_memories:
+                    current = replace(current, retrieved_memories=current.retrieved_memories[:-1])
+                elif current.working_items:
+                    current = replace(current, working_items=current.working_items[:-1])
+                elif current.system_identity.get("user_profile"):
                     identity = dict(current.system_identity)
                     identity["user_profile"] = identity["user_profile"][:-1]
                     current = replace(current, system_identity=identity)
