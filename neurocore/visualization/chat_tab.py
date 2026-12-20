@@ -356,16 +356,15 @@ class ChronicleChatTab(QWidget):
                 reject_button = dialog.addButton("Отклонить", QMessageBox.ButtonRole.DestructiveRole)
                 defer_button = dialog.addButton("Отложить", QMessageBox.ButtonRole.ActionRole)
                 cancel_button = dialog.addButton("Закрыть", QMessageBox.ButtonRole.RejectRole)
-                dialog.setDefaultButton(defer_button)
                 dialog.exec()
                 selected = dialog.clickedButton()
-                if selected is cancel_button:
+                if selected == cancel_button:
                     break
-                if selected is accept_button:
+                if selected == accept_button:
                     decision = "accepted"
-                elif selected is reject_button:
+                elif selected == reject_button:
                     decision = "rejected"
-                elif selected is defer_button:
+                elif selected == defer_button:
                     decision = "deferred"
                 else:
                     break
