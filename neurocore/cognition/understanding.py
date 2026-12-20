@@ -136,28 +136,26 @@ class InputUnderstandingService:
         )
         if not unsafe_for_claim and matched_claim is not None:
             _pattern, subject, predicate, claim_type, polarity, match = matched_claim
-                if match:
-                    value = match.group(1).strip(" .,!?:;")
-                    if value:
-                        temporal_marker = next(
-                            (marker for marker in temporal if marker in folded),
-                            None,
-                        )
-                        relation = (
-                            "past" if temporal_marker in {"вчера", "позавчера", "раньше", "давно", "в прошлом году", "на прошлой неделе"}
-                            else "future" if temporal_marker in {"завтра", "потом", "в следующий раз"}
-                            else "current" if temporal_marker in {"теперь", "сейчас", "сегодня"}
-                            else "unspecified"
-                        )
-                        claims.append(ExtractedClaim(
-                            subject=subject, predicate=predicate, object=value,
-                            claim_type=claim_type, polarity=polarity,
-                            temporal_marker=temporal_marker,
-                            evidence_quote=normalized, confidence=0.68,
-                            temporal_relation=relation,
-                            correction_intent=correction_intent,
-                        ))
-                    break
+            value = match.group(1).strip(" .,!?:;")
+            if value:
+                temporal_marker = next(
+                    (marker for marker in temporal if marker in folded),
+                    None,
+                )
+                relation = (
+                    "past" if temporal_marker in {"вчера", "позавчера", "раньше", "давно", "в прошлом году", "на прошлой неделе"}
+                    else "future" if temporal_marker in {"завтра", "потом", "в следующий раз"}
+                    else "current" if temporal_marker in {"теперь", "сейчас", "сегодня"}
+                    else "unspecified"
+                )
+                claims.append(ExtractedClaim(
+                    subject=subject, predicate=predicate, object=value,
+                    claim_type=claim_type, polarity=polarity,
+                    temporal_marker=temporal_marker,
+                    evidence_quote=normalized, confidence=0.68,
+                    temporal_relation=relation,
+                    correction_intent=correction_intent,
+                ))
         return MessageUnderstanding(
             message_id=message_id,
             categories=categories or ("ambiguous_or_unclassified",),
