@@ -492,6 +492,8 @@ class WorkingMemoryTests(unittest.TestCase):
         self.runtime.store._connection.execute("ALTER TABLE memory_links DROP COLUMN relation_kind")
         self.runtime.store._connection.execute("DROP TABLE IF EXISTS schema_migrations")
         self.runtime.store._connection.execute("DROP TABLE IF EXISTS conversation_messages")
+        self.runtime.store._self.runtime.store._connection.execute("DROP TABLE IF EXISTS execution_plan_steps")
+        self.runtime.store._self.runtime.store._connection.execute("DROP TABLE IF EXISTS execution_plans")
         self.runtime.store._connection.execute("DROP TABLE IF EXISTS dialogue_memory_candidates")
         self.runtime.store._connection.execute("UPDATE metadata SET value='6' WHERE key='schema_version'")
         self.runtime.store._connection.commit()
