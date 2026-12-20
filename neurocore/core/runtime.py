@@ -30,6 +30,7 @@ from neurocore.agent import AgentController
 from neurocore.cognition.executive import OperationLedger, ExecutionPlanService, OutcomeEvaluator
 from neurocore.cognition.autonomy import AutonomyScheduler
 from neurocore.cognition.heartbeat import HeartbeatService
+from neurocore.cognition.persona import PersonaProfileService
 
 
 class NeuroCore:
@@ -204,6 +205,11 @@ class NeuroCore:
             component_type="service", description="Opt-in idle monitor that starts at most one already-approved durable plan per user-idle period; never creates goals or grants permissions.",
             dependencies=("cognition.autonomy_scheduler", "cognition.operation_ledger", "core.event_bus"),
         ),
+        ComponentDescriptor(
+            component_id="cognition.persona_profile", name="Persona Profile Service", area="Agent Identity",
+            component_type="service", description="Loads an editable local personality profile, keeps it separate from memory and permissions, and applies it as bounded style guidance to dialogue and cognition prompts.",
+            dependencies=("storage.sqlite_store", "core.event_bus"),
+        ),
     )
 
     def __init__(self, data_dir: Path, embedding_model: str | None = None) -> None:
@@ -213,6 +219,7 @@ class NeuroCore:
         self.model_request_lock = Lock()
         self.registry = ComponentRegistry()
         self.store = SQLiteStore(self.data_dir / "neurocore.sqlite3")
+        self.persona = PersonaProfileService(self.data_dir, self)
         self.graph = GraphService(self.registry, self.store)
         self.memory = MemoryService(self.store, self.event_bus)
         self.memory_graph = MemoryGraphService(self.memory)
@@ -246,6 +253,7 @@ class NeuroCore:
             ),
             component_id="llm.llm_service",
         )
+        self.persona.apply(self.llm)
         self.cognitive_cycle = CognitiveCycleService(
             self, self.llm, self.event_bus,
         )
@@ -284,6 +292,7 @@ class NeuroCore:
             ),
             component_id="llm.conversation_service",
         )
+        self.persona.apply(self.conversation_llm)
         self.input_understanding = InputUnderstandingService()
         self.memory_candidate_query = MemoryCandidateQueryService(self.store)
         self.memory_intake = MemoryIntakeService(self.memory, self, self.memory_candidate_query)
