@@ -1122,6 +1122,28 @@ class SQLiteStore:
         if not steps or len(steps) > 10:
             raise ValueError("An execution plan must contain between 1 and 10 steps")
         with self._lock:
+            prior = self._connection.execute(
+                "SELECT plan_id FROM execution_plans WHERE idempotency_key=?",
+                (plan["idempotency_key"],),
+            ).fetchone()
+            if prior is not None:
+                existing = self.get_execution_plan(prior["plan_id"])
+                expected = [
+                    (item["position"], item["action_type"], item["arguments"],
+                     item["intent"], item["rationale"], item["expected_effect"],
+                     item["risk"], item["dependencies"])
+                    for item in steps
+                ]
+                actual = [
+                    (item["position"], item["action_type"], item["arguments"],
+                     item["intent"], item["rationale"], item["expected_effect"],
+                     item["risk"], item["dependencies"])
+                    for item in existing["steps"]
+                ]
+                if (existing["intent"] == plan["intent"] and expected == actual
+                        and existing["created_by"] == plan["created_by"]):
+                    return existing
+                raise ValueError("Execution plan idempotency key was reused with a different payload")
             self._connection.execute("BEGIN IMMEDIATE")
             try:
                 self._connection.execute(
