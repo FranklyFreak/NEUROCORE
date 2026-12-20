@@ -237,26 +237,58 @@ class ProjectBackupService:
                 bad_member = archive.testzip()
                 if bad_member:
                     return {"status": "failed", "reason": f"Corrupt ZIP member: {bad_member}"}
+                members = archive.namelist()
+                if len(members) > self.MAX_FILES + 1:
+                    return {"status": "failed", "reason": "Backup contains too many ZIP members"}
                 manifests = [
-                    name for name in archive.namelist()
+                    name for name in members
                     if name.endswith("/NEUROCORE_BACKUP_MANIFEST.json")
                 ]
                 if len(manifests) != 1:
                     return {"status": "failed", "reason": "Backup manifest is missing or ambiguous"}
+                manifest_info = archive.getinfo(manifests[0])
+                if manifest_info.file_size > 1_000_000:
+                    return {"status": "failed", "reason": "Backup manifest exceeds the size limit"}
                 manifest = json.loads(archive.read(manifests[0]).decode("utf-8"))
-                if manifest.get("format") != "neurocore-project-backup-v1":
+                if (
+                    manifest.get("format") != "neurocore-project-backup-v1"
+                    or not self._valid_name(manifest.get("project"))
+                ):
                     return {"status": "failed", "reason": "Unsupported backup manifest"}
-                for entry in manifest.get("files", []):
-                    member = f"{manifest['project']}/{entry['path']}"
-                    data = archive.read(member)
-                    if len(data) != entry["size_bytes"]:
-                        return {"status": "failed", "reason": f"Size mismatch: {entry['path']}"}
-                    if hashlib.sha256(data).hexdigest() != entry["sha256"]:
-                        return {"status": "failed", "reason": f"Hash mismatch: {entry['path']}"}
+                entries = manifest.get("files", [])
+                if not isinstance(entries, list) or len(entries) > self.MAX_FILES:
+                    return {"status": "failed", "reason": "Backup manifest has an invalid file list"}
+                verified_size = 0
+                for entry in entries:
+                    relative = entry.get("path")
+                    if not isinstance(relative, str):
+                        return {"status": "failed", "reason": "Invalid path in backup manifest"}
+                    relative_path = Path(relative)
+                    if relative_path.is_absolute() or ".." in relative_path.parts:
+                        return {"status": "failed", "reason": "Unsafe path in backup manifest"}
+                    member = f"{manifest['project']}/{relative_path.as_posix()}"
+                    info = archive.getinfo(member)
+                    if info.file_size > self.MAX_FILE_BYTES:
+                        return {"status": "failed", "reason": f"File exceeds limit: {relative}"}
+                    verified_size += info.file_size
+                    if verified_size > self.MAX_TOTAL_BYTES:
+                        return {"status": "failed", "reason": "Backup exceeds total size limit"}
+                    digest = hashlib.sha256()
+                    actual_size = 0
+                    with archive.open(info, "r") as source:
+                        while chunk := source.read(1024 * 1024):
+                            actual_size += len(chunk)
+                            digest.update(chunk)
+                    if actual_size != entry.get("size_bytes"):
+                        return {"status": "failed", "reason": f"Size mismatch: {relative}"}
+                    if digest.hexdigest() != entry.get("sha256"):
+                        return {"status": "failed", "reason": f"Hash mismatch: {relative}"}
+                if verified_size != manifest.get("total_size_bytes"):
+                    return {"status": "failed", "reason": "Manifest total size does not match archive"}
                 return {
                     "status": "verified",
-                    "file_count": int(manifest.get("file_count", 0)),
-                    "total_size_bytes": int(manifest.get("total_size_bytes", 0)),
+                    "file_count": len(entries),
+                    "total_size_bytes": verified_size,
                 }
         except (OSError, zipfile.BadZipFile, KeyError, TypeError, ValueError, UnicodeError) as exc:
             return {"status": "failed", "reason": f"{type(exc).__name__}: {str(exc)[:500]}"}
