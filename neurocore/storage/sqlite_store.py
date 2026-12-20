@@ -1470,10 +1470,22 @@ class SQLiteStore:
                 if step["status"] != "interrupted":
                     raise ValueError("Only interrupted steps can be reconciled")
                 status = "succeeded" if resolution == "confirm_succeeded" else "failed"
+                reconciliation = {
+                    "outcome_verification": {
+                        "status": "human_confirmed" if resolution == "confirm_succeeded" else "human_confirmed_failed",
+                        "actor": actor,
+                        "note": note[:1000],
+                    }
+                }
                 self._connection.execute(
-                    """UPDATE execution_plan_steps SET status=?,result_id=?,error=?,completed_at=?
+                    """UPDATE execution_plan_steps SET status=?,result_id=?,result_json=?,error=?,completed_at=?
                        WHERE step_id=?""",
-                    (status, observed_result_id, note[:1000], occurred_at, step_id),
+                    (
+                        status, observed_result_id,
+                        json.dumps(reconciliation, ensure_ascii=False, sort_keys=True),
+                        None if resolution == "confirm_succeeded" else note[:1000],
+                        occurred_at, step_id,
+                    ),
                 )
                 states = [row["status"] for row in self._connection.execute(
                     "SELECT status FROM execution_plan_steps WHERE plan_id=?", (plan_id,)
