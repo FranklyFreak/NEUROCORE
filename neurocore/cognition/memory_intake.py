@@ -270,9 +270,23 @@ class MemoryIntakeService:
 
     def propose(self, understanding: MessageUnderstanding) -> tuple[MemoryCandidate, ...]:
         proposed: list[MemoryCandidate] = []
+        prior_candidates = self.runtime.store.list_dialogue_memory_candidates(
+            statuses=("pending_review", "deferred", "accepted", "rejected"), limit=1000,
+        )
         for claim in understanding.claims:
             memory_type = claim.claim_type
             content = claim.evidence_quote
+            duplicate_candidate = any(
+                item["message_id"] == understanding.message_id
+                and item["memory_type"] == memory_type
+                and item["structured_claim"].get("subject") == claim.subject
+                and item["structured_claim"].get("predicate") == claim.predicate
+                and item["structured_claim"].get("object") == claim.object
+                and item["structured_claim"].get("polarity", "positive") == claim.polarity
+                for item in prior_candidates
+            )
+            if duplicate_candidate:
+                continue
             normalized = self._normalize(content)
             duplicate_ids: list[str] = []
             conflict_ids: list[str] = []
