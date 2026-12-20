@@ -82,7 +82,7 @@ class ExecutionPlanTests(unittest.TestCase):
         self.runtime.execution_plans.approve_step(plan["plan_id"], step["step_id"])
         paused = self.runtime.operation_ledger.request_stop(plan["plan_id"])
         self.assertEqual(paused["status"], "paused")
-        with self.assertRaises(ValueError):
+        with self.assertRaises((ValueError, PlanPolicyError)):
             self.runtime.execution_plans.execute_step(plan["plan_id"], step["step_id"])
         resumed = self.runtime.operation_ledger.resume(plan["plan_id"])
         self.assertEqual(resumed["status"], "active")
