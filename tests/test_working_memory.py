@@ -491,6 +491,7 @@ class WorkingMemoryTests(unittest.TestCase):
         self.runtime.store._connection.execute("DROP TABLE IF EXISTS memory_link_reclassification_audit")
         self.runtime.store._connection.execute("ALTER TABLE memory_links DROP COLUMN relation_kind")
         self.runtime.store._connection.execute("DROP TABLE IF EXISTS schema_migrations")
+        self.runtime.store._connection.execute("DROP TABLE IF EXISTS conversation_messages")
         self.runtime.store._connection.execute("DROP TABLE IF EXISTS dialogue_memory_candidates")
         self.runtime.store._connection.execute("UPDATE metadata SET value='6' WHERE key='schema_version'")
         self.runtime.store._connection.commit()
@@ -503,7 +504,7 @@ class WorkingMemoryTests(unittest.TestCase):
         self.assertEqual(self.runtime.memory.get(memory.memory_id).content, "Существующая долговременная запись")
         self.assertEqual(self.runtime.store._connection.execute(
             "SELECT value FROM metadata WHERE key='schema_version'"
-        ).fetchone()[0], "16")
+        ).fetchone()[0], "17")
         self.assertEqual(self.runtime.working_memory.list_contexts(), [])
 
 
