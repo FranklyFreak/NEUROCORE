@@ -84,16 +84,16 @@ class CognitiveContextBuilder:
         open_tasks = [task for task in recent_tasks if task.status in {"pending", "active", "paused"}][:10]
         concepts = self.runtime.knowledge.list_concepts(limit=20)
         components = self.runtime.registry.all()
-        pending_memory_candidates = self.runtime.memory_intake.list_pending(limit=10)
+        pending_memory_candidates = self.runtime.memory_candidate_query.list_pending_records(limit=10)
         system_state = {
             "pending_dialogue_memory_candidates": [
                 {
-                    "candidate_id": item.candidate_id,
-                    "memory_type": item.memory_type,
-                    "content": self._clip(item.content)[:600],
-                    "status": item.status,
+                    "candidate_id": item["candidate_id"],
+                    "memory_type": item["memory_type"],
+                    "content": self._clip(item["content"])[:600],
+                    "status": item["status"],
                     "structured_claim": {
-                        "subject": self._clip(item.structured_claim.get("subject", ""))[:100],
+                        "subject": self._clip(item["structured_claim"].get("subject", ""))[:100],
                         "predicate": self._clip(item.structured_claim.get("predicate", ""))[:100],
                         "object": self._clip(item.structured_claim.get("object", ""))[:300],
                         "claim_type": item.structured_claim.get("claim_type"),
@@ -101,9 +101,9 @@ class CognitiveContextBuilder:
                         "temporal_marker": item.structured_claim.get("temporal_marker"),
                         "confidence": item.structured_claim.get("confidence"),
                     },
-                    "duplicate_memory_ids": list(item.duplicate_memory_ids[:10]),
-                    "possible_conflict_memory_ids": list(item.possible_conflict_memory_ids[:10]),
-                    "created_at": item.created_at,
+                    "duplicate_memory_ids": list(item["duplicate_memory_ids"][:10]),
+                    "possible_conflict_memory_ids": list(item["possible_conflict_memory_ids"][:10]),
+                    "created_at": item["created_at"],
                 }
                 for item in pending_memory_candidates
             ],
