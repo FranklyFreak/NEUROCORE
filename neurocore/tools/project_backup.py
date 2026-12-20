@@ -276,6 +276,15 @@ class ProjectBackupService:
                 for entry in entries:
                     if not {"path", "size_bytes", "sha256"}.issubset(entry):
                         return {"status": "failed", "reason": "Backup manifest entry is incomplete"}
+                    declared_size = entry.get("size_bytes")
+                    declared_hash = entry.get("sha256")
+                    if (
+                        not isinstance(declared_size, int) or isinstance(declared_size, bool)
+                        or not 0 <= declared_size <= self.MAX_FILE_BYTES
+                        or not isinstance(declared_hash, str)
+                        or not re.fullmatch(r"[0-9a-f]{64}", declared_hash)
+                    ):
+                        return {"status": "failed", "reason": "Invalid size or SHA-256 in backup manifest"}
                     relative = entry.get("path")
                     if not isinstance(relative, str):
                         return {"status": "failed", "reason": "Invalid path in backup manifest"}
@@ -299,9 +308,9 @@ class ProjectBackupService:
                         while chunk := source.read(1024 * 1024):
                             actual_size += len(chunk)
                             digest.update(chunk)
-                    if actual_size != entry.get("size_bytes"):
+                    if actual_size != declared_size:
                         return {"status": "failed", "reason": f"Size mismatch: {relative}"}
-                    if digest.hexdigest() != entry.get("sha256"):
+                    if digest.hexdigest() != declared_hash:
                         return {"status": "failed", "reason": f"Hash mismatch: {relative}"}
                 if verified_size != manifest.get("total_size_bytes"):
                     return {"status": "failed", "reason": "Manifest total size does not match archive"}
