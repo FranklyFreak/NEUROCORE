@@ -24,26 +24,41 @@ class _ChatWorker(QRunnable):
         self.signals = _ChatSignals()
 
     def run(self) -> None:
+        proposal = None
+        proposal_error = None
+        tool_result = None
+        executed_action = None
         try:
+            # Route every user turn before the conversational reply. The live
+            # Runtime capability catalog, not prompt-snapshot truncation, is authoritative.
+            proposal = self.runtime.agent.propose_if_needed(
+                "Проверь, требуется ли инструментальное действие для сообщения пользователя. "
+                "Если требуется, выбери только одну зарегистрированную возможность.\n\n"
+                + self.user_text
+            )
+            if proposal is not None and proposal.action_type in self.runtime.agent.READ_ONLY_ACTIONS:
+                executed_action = proposal.action_type
+                tool_result = self.runtime.agent.execute_read_only(proposal.proposal_id)
+                proposal = None
+
             result = self.runtime.conversation.send(
                 self.user_text,
                 on_delta=lambda fragment, ttft: self.signals.delta.emit(fragment, ttft),
+                tool_result=tool_result,
             )
-            proposal = None
-            proposal_error = None
-            if self.runtime.input_understanding.is_explicit_action_request(self.user_text):
-                try:
-                    proposal = self.runtime.agent.propose(
-                        "Пользовательская команда из последнего сообщения: " + self.user_text
-                    )
-                except Exception as exc:
-                    proposal_error = f"{type(exc).__name__}: {exc}"
             self.signals.finished.emit({
                 "message": result,
                 "proposal": proposal,
                 "proposal_error": proposal_error,
+                "tool_result": tool_result,
+                "executed_action": executed_action,
             })
         except Exception as exc:
+            if proposal is not None:
+                try:
+                    self.runtime.agent.reject(proposal.proposal_id)
+                except Exception:
+                    pass
             self.signals.failed.emit(f"{type(exc).__name__}: {exc}")
 
 
@@ -813,11 +828,18 @@ class ChronicleChatTab(QWidget):
                 return
             if proposal_error:
                 self.status.setText(
-                    "Ответ получен, но действие не подготовлено: " + str(proposal_error)
+                    "Ответ получен, но маршрутизация действия завершилась ошибкой: " + str(proposal_error)
                 )
                 self._update_controls()
                 return
-        self.status.setText("Ответ получен. Для изменения состояния требуется отдельное подтверждённое действие.")
+            executed_action = result.get("executed_action")
+            if executed_action:
+                self.status.setText(
+                    f"Ответ получен с фактическим результатом инструмента: {executed_action}."
+                )
+                self._update_controls()
+                return
+        self.status.setText("Ответ получен. Изменения состояния выполняются только после подтверждения.")
         self._update_controls()
 
     def _on_failed(self, error: str) -> None:
