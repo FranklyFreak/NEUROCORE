@@ -121,6 +121,26 @@ class CognitiveCycleTab(QWidget):
         ))
         root.addWidget(heartbeat_group)
 
+        persona_group = QGroupBox("Личность Хроники")
+        persona_layout = QVBoxLayout(persona_group)
+        self.persona_editor = QPlainTextEdit()
+        self.persona_editor.setPlainText(self.runtime.persona.profile_text)
+        self.persona_editor.setMaximumHeight(120)
+        persona_layout.addWidget(self.persona_editor)
+        self.persona_path_label = QLabel(f"Файл: {self.runtime.persona.path}")
+        self.persona_path_label.setWordWrap(True)
+        persona_layout.addWidget(self.persona_path_label)
+        persona_buttons = QHBoxLayout()
+        self.persona_save_button = QPushButton("Сохранить профиль")
+        self.persona_reload_button = QPushButton("Перечитать с диска")
+        persona_buttons.addWidget(self.persona_save_button)
+        persona_buttons.addWidget(self.persona_reload_button)
+        persona_layout.addLayout(persona_buttons)
+        self.persona_status = QLabel("Профиль отделён от долговременной памяти и разрешений.")
+        self.persona_status.setWordWrap(True)
+        persona_layout.addWidget(self.persona_status)
+        root.addWidget(persona_group)
+
         output_group = QGroupBox("Последнее наблюдение модели")
         output_layout = QVBoxLayout(output_group)
         self.ttft_label = QLabel("TTFT: ещё не измерялось")
@@ -150,6 +170,25 @@ class CognitiveCycleTab(QWidget):
         self.clear_history_button.clicked.connect(self.clear_history)
         self.heartbeat_enable_button.clicked.connect(self.enable_heartbeat)
         self.heartbeat_disable_button.clicked.connect(self.disable_heartbeat)
+        self.persona_save_button.clicked.connect(self.save_persona)
+        self.persona_reload_button.clicked.connect(self.reload_persona)
+
+    def save_persona(self) -> None:
+        try:
+            self.runtime.persona.update(self.persona_editor.toPlainText())
+            self.persona_status.setText("Профиль сохранён и применён к диалогу и когнитивной модели.")
+        except Exception as exc:
+            self.persona_status.setText(f"Не удалось сохранить профиль: {type(exc).__name__}: {exc}")
+        self.refresh()
+
+    def reload_persona(self) -> None:
+        try:
+            profile = self.runtime.persona.reload()
+            self.persona_editor.setPlainText(profile)
+            self.persona_status.setText("Профиль перечитан с диска и применён.")
+        except Exception as exc:
+            self.persona_status.setText(f"Не удалось перечитать профиль: {type(exc).__name__}: {exc}")
+        self.refresh()
 
     def enable_heartbeat(self) -> None:
         answer = QMessageBox.question(
