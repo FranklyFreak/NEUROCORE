@@ -51,7 +51,12 @@ class ProjectBackupService:
                 if not self._valid_name(name) or not isinstance(value, str):
                     continue
                 root = Path(value).expanduser().resolve()
-                if root.is_dir() and root != Path(root.anchor):
+                if (
+                    root.is_dir()
+                    and root != Path(root.anchor)
+                    and root != self.data_dir
+                    and not self._is_relative_to(root, self.backup_dir)
+                ):
                     projects[name] = root
             return projects
         except (OSError, UnicodeError, json.JSONDecodeError):
