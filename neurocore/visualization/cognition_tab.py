@@ -1,3 +1,4 @@
+from pathlib import Path
 """Explicit Chronicle connection and controlled cognitive-cycle controls."""
 from __future__ import annotations
 
@@ -165,6 +166,12 @@ class CognitiveCycleTab(QWidget):
         backup_buttons.addWidget(self.backup_register_button)
         backup_buttons.addWidget(self.backup_create_button)
         backup_layout.addLayout(backup_buttons)
+        backup_layout.addWidget(QLabel("Доступные архивы"))
+        self.backup_archive_list = QListWidget()
+        self.backup_archive_list.setMaximumHeight(90)
+        backup_layout.addWidget(self.backup_archive_list)
+        self.backup_restore_button = QPushButton("Восстановить в новую папку…")
+        backup_layout.addWidget(self.backup_restore_button)
         self.backup_status = QLabel("Резервируются только явно зарегистрированные проекты; секреты и зависимости исключаются.")
         self.backup_status.setWordWrap(True)
         backup_layout.addWidget(self.backup_status)
@@ -205,6 +212,7 @@ class CognitiveCycleTab(QWidget):
         self.workspace_select_button.clicked.connect(self.select_workspace_root)
         self.backup_register_button.clicked.connect(self.register_backup_project)
         self.backup_create_button.clicked.connect(self.create_project_backup)
+        self.backup_restore_button.clicked.connect(self.restore_project_backup)
 
     def refresh_backup_projects(self) -> None:
         self.backup_project_list.clear()
@@ -213,6 +221,52 @@ class CognitiveCycleTab(QWidget):
             item.setData(Qt.ItemDataRole.UserRole, project["name"])
             self.backup_project_list.addItem(item)
         self.backup_create_button.setEnabled(self.backup_project_list.count() > 0)
+        self.backup_archive_list.clear()
+        for backup in self.runtime.project_backups.list_backups():
+            item = QListWidgetItem(
+                f"{backup['backup_name']} · {backup['size_bytes']} байт"
+            )
+            item.setData(Qt.ItemDataRole.UserRole, backup["backup_name"])
+            self.backup_archive_list.addItem(item)
+        self.backup_restore_button.setEnabled(self.backup_archive_list.count() > 0)
+
+    def restore_project_backup(self) -> None:
+        item = self.backup_archive_list.currentItem()
+        if item is None:
+            return
+        backup_name = item.data(Qt.ItemDataRole.UserRole)
+        parent = QFileDialog.getExistingDirectory(
+            self, "Выбрать родительскую папку для восстановления",
+        )
+        if not parent:
+            return
+        folder_name, accepted = QInputDialog.getText(
+            self, "Имя новой папки", "Восстановить проект в новую папку (она не должна существовать):",
+        )
+        if not accepted or not folder_name.strip():
+            return
+        destination = Path(parent) / folder_name.strip()
+        answer = QMessageBox.question(
+            self, "Подтвердить восстановление",
+            f"Проверить архив и восстановить его в новую папку?\n\n{destination}\n\n"
+            "Существующие папки и файлы не перезаписываются.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            result = self.runtime.project_backups.restore_backup(
+                backup_name, destination,
+            )
+            self.backup_status.setText(
+                f"Восстановлено: {result['destination']} · "
+                f"{result['file_count']} файлов"
+            )
+        except Exception as exc:
+            self.backup_status.setText(
+                f"Не удалось восстановить backup: {type(exc).__name__}: {exc}"
+            )
 
     def register_backup_project(self) -> None:
         if self.runtime.autonomy_scheduler.is_active or self.runtime.agent.is_busy:
