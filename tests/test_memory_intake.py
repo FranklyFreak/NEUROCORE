@@ -73,9 +73,11 @@ class MemoryIntakeExtractionTests(unittest.TestCase):
         })
         self.runtime.agent_llm.provider = provider
         before = self.runtime.memory.list(memory_type="semantic", limit=100)
-        candidates = self.runtime.memory_intake.extract_with_chronicle(source)
+        candidates = self.runtime.memory_intake.extract_with_chronicle(source, message_id="stable-source-message")
+        replay = self.runtime.memory_intake.extract_with_chronicle(source, message_id="stable-source-message")
         after = self.runtime.memory.list(memory_type="semantic", limit=100)
         self.assertEqual(len(candidates), 2)
+        self.assertEqual(replay, ())
         self.assertEqual(len(after), len(before))
         self.assertTrue(all(item.status == "pending_review" for item in candidates))
         self.assertEqual(candidates[0].structured_claim["extraction_method"], "chronicle_structured_parse")
