@@ -239,28 +239,36 @@ class ProjectBackupService:
                 infos = archive.infolist()
                 if len(infos) > self.MAX_FILES + 1:
                     return {"status": "failed", "reason": "Backup contains too many ZIP members"}
-                declared_total = sum(info.file_size for info in infos)
-                if declared_total > self.MAX_TOTAL_BYTES + 1_000_000:
-                    return {"status": "failed", "reason": "Backup expands beyond the size limit"}
-                if any(info.file_size > self.MAX_FILE_BYTES and not info.filename.endswith("NEUROCORE_BACKUP_MANIFEST.json") for info in infos):
-                    return {"status": "failed", "reason": "Backup contains an oversized file"}
-                bad_member = archive.testzip()
-                if bad_member:
-                    return {"status": "failed", "reason": f"Corrupt ZIP member: {bad_member}"}
-                members = archive.namelist()
+                members = [info.filename for info in infos]
+                if len(members) != len(set(members)):
+                    return {"status": "failed", "reason": "Backup contains duplicate ZIP members"}
                 manifests = [
                     name for name in members
                     if name.endswith("/NEUROCORE_BACKUP_MANIFEST.json")
                 ]
-                if len(manifests) != 1:
+                if len(manifests) != 1 or len(Path(manifests[0]).parts) != 2:
                     return {"status": "failed", "reason": "Backup manifest is missing or ambiguous"}
                 manifest_info = archive.getinfo(manifests[0])
                 if manifest_info.file_size > 1_000_000:
                     return {"status": "failed", "reason": "Backup manifest exceeds the size limit"}
+                declared_total = sum(info.file_size for info in infos)
+                if declared_total > self.MAX_TOTAL_BYTES + 1_000_000:
+                    return {"status": "failed", "reason": "Backup expands beyond the size limit"}
+                if any(
+                    info.file_size > self.MAX_FILE_BYTES
+                    for info in infos if info.filename != manifests[0]
+                ):
+                    return {"status": "failed", "reason": "Backup contains an oversized file"}
+                bad_member = archive.testzip()
+                if bad_member:
+                    return {"status": "failed", "reason": f"Corrupt ZIP member: {bad_member}"}
                 manifest = json.loads(archive.read(manifests[0]).decode("utf-8"))
+                if not isinstance(manifest, dict):
+                    return {"status": "failed", "reason": "Backup manifest must be a JSON object"}
                 if (
                     manifest.get("format") != "neurocore-project-backup-v1"
                     or not self._valid_name(manifest.get("project"))
+                    or manifests[0] != f"{manifest.get('project')}/NEUROCORE_BACKUP_MANIFEST.json"
                 ):
                     return {"status": "failed", "reason": "Unsupported backup manifest"}
                 entries = manifest.get("files", [])
@@ -273,6 +281,7 @@ class ProjectBackupService:
                     return {"status": "failed", "reason": "Backup manifest has an invalid file list"}
                 verified_size = 0
                 seen_paths: set[str] = set()
+                expected_members = {manifests[0]}
                 for entry in entries:
                     if not {"path", "size_bytes", "sha256"}.issubset(entry):
                         return {"status": "failed", "reason": "Backup manifest entry is incomplete"}
@@ -289,13 +298,19 @@ class ProjectBackupService:
                     if not isinstance(relative, str):
                         return {"status": "failed", "reason": "Invalid path in backup manifest"}
                     relative_path = Path(relative)
-                    if relative_path.is_absolute() or ".." in relative_path.parts:
+                    if (
+                        relative_path.is_absolute()
+                        or ".." in relative_path.parts
+                        or not relative
+                        or "\\" in relative
+                    ):
                         return {"status": "failed", "reason": "Unsafe path in backup manifest"}
                     normalized_relative = relative_path.as_posix()
                     if normalized_relative in seen_paths or normalized_relative == "NEUROCORE_BACKUP_MANIFEST.json":
                         return {"status": "failed", "reason": "Duplicate or reserved path in backup manifest"}
                     seen_paths.add(normalized_relative)
                     member = f"{manifest['project']}/{normalized_relative}"
+                    expected_members.add(member)
                     info = archive.getinfo(member)
                     if info.file_size > self.MAX_FILE_BYTES:
                         return {"status": "failed", "reason": f"File exceeds limit: {relative}"}
@@ -312,8 +327,13 @@ class ProjectBackupService:
                         return {"status": "failed", "reason": f"Size mismatch: {relative}"}
                     if digest.hexdigest() != declared_hash:
                         return {"status": "failed", "reason": f"Hash mismatch: {relative}"}
-                if verified_size != manifest.get("total_size_bytes"):
-                    return {"status": "failed", "reason": "Manifest total size does not match archive"}
+                if (
+                    not isinstance(manifest.get("total_size_bytes"), int)
+                    or isinstance(manifest.get("total_size_bytes"), bool)
+                    or verified_size != manifest.get("total_size_bytes")
+                    or set(members) != expected_members
+                ):
+                    return {"status": "failed", "reason": "Manifest total size or member list does not match archive"}
                 return {
                     "status": "verified",
                     "file_count": len(entries),
