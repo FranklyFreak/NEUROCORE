@@ -12,7 +12,7 @@ class AppraisalResult:
     cues: tuple[str, ...]
     reasons: tuple[str, ...]
     confidence: float
-    policy: str = "heuristic_attention_signal_not_verified_importance"
+    policy: str = "heuristic_attention_signal_with_bounded_user_feedback_calibration_not_verified_importance"
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
