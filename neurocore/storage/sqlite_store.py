@@ -1417,6 +1417,12 @@ class SQLiteStore:
                 raise
         return self.get_execution_plan(plan_id)
 
+    def has_running_execution_steps(self) -> bool:
+        with self._lock:
+            return self._connection.execute(
+                "SELECT 1 FROM execution_plan_steps WHERE status='running' LIMIT 1"
+            ).fetchone() is not None
+
     def recover_running_execution_steps(self, occurred_at: str) -> list[dict[str, Any]]:
         recovered: list[dict[str, Any]] = []
         with self._lock:
