@@ -934,7 +934,7 @@ class AgentController:
                     result = self.runtime.system_time.snapshot()
                 elif proposal.action_type == "json.parse":
                     result = self.runtime.json_parser.parse(args["text"])
-                 elif proposal.action_type == "file.list":
+                elif proposal.action_type == "file.list":
                     result = self.runtime.file_sandbox.list_entries(
                         args.get("path", ""), limit=args.get("limit", 100),
                         recursive=args.get("recursive", False),
