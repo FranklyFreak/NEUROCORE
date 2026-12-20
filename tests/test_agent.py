@@ -96,6 +96,24 @@ class AgentControllerTests(unittest.TestCase):
         self.assertEqual(memory.source, "agent:chronicle")
         self.assertEqual(memory.tags, ("agent", "confirmed"))
 
+    def test_dialogue_memory_acceptance_action_always_requires_user_approval(self):
+        understanding = self.runtime.input_understanding.understand(
+            "Меня зовут Валера.", "user-message-review",
+        )
+        candidate = self.runtime.memory_intake.propose(understanding)[0]
+        self.set_payload(proposal("memory_intake.review_candidate", {
+            "candidate_id": candidate.candidate_id,
+            "decision": "accepted",
+        }))
+        action = self.runtime.agent.propose("Подтверди это воспоминание")
+        self.assertIn("memory_intake.review_candidate", self.runtime.agent.ALWAYS_CONFIRM_ACTIONS)
+        with self.assertRaises(AgentPolicyError):
+            self.runtime.agent.execute(action.proposal_id, approved=False)
+        self.assertEqual(self.runtime.memory.list(), [])
+        result = self.runtime.agent.execute(action.proposal_id, approved=True)
+        self.assertEqual(result.status, "accepted")
+        self.assertEqual(self.runtime.memory.get(result.promoted_memory_id).content, "Меня зовут Валера.")
+
     def test_unknown_action_and_unexpected_arguments_are_rejected(self):
         self.set_payload(proposal("filesystem.delete", {"path": "x"}))
         with self.assertRaises(AgentPolicyError):
