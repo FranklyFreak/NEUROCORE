@@ -12,7 +12,7 @@ from neurocore.core.events import SystemEvent
 
 
 class SQLiteStore:
-    SCHEMA_VERSION = 17
+    SCHEMA_VERSION = 18
 
     def __init__(self, database_path: Path) -> None:
         self.database_path = Path(database_path)
@@ -312,6 +312,7 @@ class SQLiteStore:
             15: self._migrate_14_to_15,
             16: self._migrate_15_to_16,
             17: self._migrate_16_to_17,
+            18: self._migrate_17_to_18,
         }
         row = self._connection.execute(
             "SELECT value FROM metadata WHERE key='schema_version'"
@@ -1036,6 +1037,398 @@ class SQLiteStore:
             (datetime.now(timezone.utc).isoformat(),
              "Persist bounded conversation history separately from cognitive memory"),
         )
+
+    def _migrate_17_to_18(self) -> None:
+        """Add a durable, approval-gated multi-step execution ledger."""
+        from datetime import datetime, timezone
+
+        self._connection.execute(
+            """CREATE TABLE execution_plans (
+                plan_id TEXT PRIMARY KEY,
+                intent TEXT NOT NULL CHECK(length(trim(intent)) > 0),
+                rationale TEXT NOT NULL DEFAULT '',
+                expected_outcome TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL CHECK(status IN (
+                    'draft','active','paused','completed','failed','cancelled'
+                )),
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                created_by TEXT NOT NULL,
+                approved_by TEXT,
+                stop_requested INTEGER NOT NULL DEFAULT 0 CHECK(stop_requested IN (0,1)),
+                idempotency_key TEXT NOT NULL UNIQUE
+            )"""
+        )
+        self._connection.execute(
+            """CREATE TABLE execution_plan_steps (
+                step_id TEXT PRIMARY KEY,
+                plan_id TEXT NOT NULL REFERENCES execution_plans(plan_id) ON DELETE CASCADE,
+                position INTEGER NOT NULL CHECK(position >= 0),
+                action_type TEXT NOT NULL,
+                arguments_json TEXT NOT NULL,
+                intent TEXT NOT NULL,
+                rationale TEXT NOT NULL,
+                expected_effect TEXT NOT NULL,
+                risk TEXT NOT NULL CHECK(risk IN ('low','medium','high')),
+                status TEXT NOT NULL CHECK(status IN (
+                    'awaiting_approval','approved','running','succeeded',
+                    'failed','interrupted','skipped','cancelled'
+                )),
+                dependencies_json TEXT NOT NULL DEFAULT '[]',
+                idempotency_key TEXT NOT NULL UNIQUE,
+                operation_id TEXT NOT NULL UNIQUE,
+                approved_by TEXT,
+                approved_at TEXT,
+                attempt_count INTEGER NOT NULL DEFAULT 0,
+                result_json TEXT,
+                result_id TEXT,
+                error TEXT,
+                started_at TEXT,
+                completed_at TEXT,
+                compensation_for_step_id TEXT REFERENCES execution_plan_steps(step_id),
+                UNIQUE(plan_id,position)
+            )"""
+        )
+        self._connection.execute(
+            "CREATE INDEX idx_execution_plans_status ON execution_plans(status,updated_at)"
+        )
+        self._connection.execute(
+            "CREATE INDEX idx_execution_plan_steps_plan ON execution_plan_steps(plan_id,position)"
+        )
+        self._connection.execute(
+            "CREATE INDEX idx_execution_plan_steps_status ON execution_plan_steps(status,started_at)"
+        )
+        self._connection.execute(
+            "INSERT INTO schema_migrations(version, applied_at, description) VALUES(18, ?, ?)",
+            (datetime.now(timezone.utc).isoformat(),
+             "Add durable approval-gated multi-step execution plans and operation ledger"),
+        )
+
+    @staticmethod
+    def _execution_step_from_row(row: sqlite3.Row) -> dict[str, Any]:
+        item = dict(row)
+        item["arguments"] = json.loads(item.pop("arguments_json"))
+        item["dependencies"] = json.loads(item.pop("dependencies_json"))
+        if item.get("result_json") is not None:
+            item["result"] = json.loads(item.pop("result_json"))
+        else:
+            item.pop("result_json", None)
+            item["result"] = None
+        return item
+
+    def create_execution_plan(
+        self, plan: dict[str, Any], steps: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        if not steps or len(steps) > 10:
+            raise ValueError("An execution plan must contain between 1 and 10 steps")
+        with self._lock:
+            self._connection.execute("BEGIN IMMEDIATE")
+            try:
+                self._connection.execute(
+                    """INSERT INTO execution_plans(
+                        plan_id,intent,rationale,expected_outcome,status,created_at,updated_at,
+                        created_by,idempotency_key
+                    ) VALUES(?,?,?,?, 'draft',?,?,?,?)""",
+                    (plan["plan_id"], plan["intent"], plan.get("rationale", ""),
+                     plan.get("expected_outcome", ""), plan["created_at"],
+                     plan["created_at"], plan["created_by"], plan["idempotency_key"]),
+                )
+                for step in steps:
+                    self._connection.execute(
+                        """INSERT INTO execution_plan_steps(
+                            step_id,plan_id,position,action_type,arguments_json,intent,rationale,
+                            expected_effect,risk,status,dependencies_json,idempotency_key,
+                            operation_id,compensation_for_step_id
+                        ) VALUES(?,?,?,?,?,?,?,?,?,'awaiting_approval',?,?,?,?)""",
+                        (step["step_id"], plan["plan_id"], step["position"], step["action_type"],
+                         json.dumps(step["arguments"], ensure_ascii=False, sort_keys=True),
+                         step["intent"], step["rationale"], step["expected_effect"], step["risk"],
+                         json.dumps(step["dependencies"]), step["idempotency_key"],
+                         step["operation_id"], step.get("compensation_for_step_id")),
+                    )
+                self._connection.commit()
+            except Exception:
+                self._connection.rollback()
+                raise
+        return self.get_execution_plan(plan["plan_id"])
+
+    def get_execution_plan(self, plan_id: str) -> dict[str, Any]:
+        with self._lock:
+            plan = self._connection.execute(
+                "SELECT * FROM execution_plans WHERE plan_id=?", (plan_id,)
+            ).fetchone()
+            if plan is None:
+                raise KeyError(plan_id)
+            steps = self._connection.execute(
+                "SELECT * FROM execution_plan_steps WHERE plan_id=? ORDER BY position",
+                (plan_id,),
+            ).fetchall()
+        return {**dict(plan), "steps": [self._execution_step_from_row(row) for row in steps]}
+
+    def list_execution_plans(self, limit: int = 100) -> list[dict[str, Any]]:
+        if not isinstance(limit, int) or not 1 <= limit <= 1000:
+            raise ValueError("limit must be between 1 and 1000")
+        with self._lock:
+            rows = self._connection.execute(
+                "SELECT plan_id FROM execution_plans ORDER BY updated_at DESC,plan_id DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [self.get_execution_plan(row["plan_id"]) for row in rows]
+
+    def approve_execution_step(self, plan_id: str, step_id: str, actor: str, approved_at: str) -> dict[str, Any]:
+        with self._lock:
+            self._connection.execute("BEGIN IMMEDIATE")
+            try:
+                plan = self._connection.execute(
+                    "SELECT * FROM execution_plans WHERE plan_id=?", (plan_id,)
+                ).fetchone()
+                step = self._connection.execute(
+                    "SELECT * FROM execution_plan_steps WHERE step_id=? AND plan_id=?",
+                    (step_id, plan_id),
+                ).fetchone()
+                if plan is None or step is None:
+                    raise KeyError(step_id)
+                if plan["status"] in {"completed","failed","cancelled"}:
+                    raise ValueError("Execution plan is terminal")
+                if step["status"] != "awaiting_approval":
+                    raise ValueError("Plan step is not awaiting approval")
+                dependencies = json.loads(step["dependencies_json"])
+                for dependency_id in dependencies:
+                    dependency = self._connection.execute(
+                        "SELECT status FROM execution_plan_steps WHERE step_id=? AND plan_id=?",
+                        (dependency_id, plan_id),
+                    ).fetchone()
+                    if dependency is None or dependency["status"] != "succeeded":
+                        raise ValueError("All dependent steps must succeed before approval")
+                self._connection.execute(
+                    "UPDATE execution_plan_steps SET status='approved',approved_by=?,approved_at=? WHERE step_id=?",
+                    (actor, approved_at, step_id),
+                )
+                self._connection.execute(
+                    "UPDATE execution_plans SET approved_by=COALESCE(approved_by,?),updated_at=? WHERE plan_id=?",
+                    (actor, approved_at, plan_id),
+                )
+                self._connection.commit()
+            except Exception:
+                self._connection.rollback()
+                raise
+        return self.get_execution_plan(plan_id)
+
+    def start_execution_step(self, plan_id: str, step_id: str, started_at: str) -> dict[str, Any]:
+        with self._lock:
+            self._connection.execute("BEGIN IMMEDIATE")
+            try:
+                plan = self._connection.execute(
+                    "SELECT * FROM execution_plans WHERE plan_id=?", (plan_id,)
+                ).fetchone()
+                step = self._connection.execute(
+                    "SELECT * FROM execution_plan_steps WHERE step_id=? AND plan_id=?",
+                    (step_id, plan_id),
+                ).fetchone()
+                if plan is None or step is None:
+                    raise KeyError(step_id)
+                if plan["status"] in {"completed","failed","cancelled"} or plan["stop_requested"]:
+                    raise ValueError("Execution plan is stopped or terminal")
+                if step["status"] != "approved":
+                    raise ValueError("Plan step requires explicit approval")
+                running = self._connection.execute(
+                    "SELECT 1 FROM execution_plan_steps WHERE plan_id=? AND status='running'",
+                    (plan_id,),
+                ).fetchone()
+                if running is not None:
+                    raise ValueError("Another step is already running")
+                for dependency_id in json.loads(step["dependencies_json"]):
+                    dependency = self._connection.execute(
+                        "SELECT status FROM execution_plan_steps WHERE step_id=? AND plan_id=?",
+                        (dependency_id, plan_id),
+                    ).fetchone()
+                    if dependency is None or dependency["status"] != "succeeded":
+                        raise ValueError("All dependent steps must succeed before execution")
+                self._connection.execute(
+                    """UPDATE execution_plan_steps SET status='running',attempt_count=attempt_count+1,
+                       started_at=?,completed_at=NULL,error=NULL WHERE step_id=?""",
+                    (started_at, step_id),
+                )
+                self._connection.execute(
+                    "UPDATE execution_plans SET status='active',updated_at=? WHERE plan_id=?",
+                    (started_at, plan_id),
+                )
+                self._connection.commit()
+            except Exception:
+                self._connection.rollback()
+                raise
+        return self.get_execution_plan(plan_id)
+
+    def finish_execution_step(
+        self, plan_id: str, step_id: str, *, succeeded: bool, result: dict[str, Any] | None,
+        result_id: str | None, error: str | None, completed_at: str,
+    ) -> dict[str, Any]:
+        with self._lock:
+            self._connection.execute("BEGIN IMMEDIATE")
+            try:
+                step = self._connection.execute(
+                    "SELECT status FROM execution_plan_steps WHERE step_id=? AND plan_id=?",
+                    (step_id, plan_id),
+                ).fetchone()
+                plan = self._connection.execute(
+                    "SELECT stop_requested FROM execution_plans WHERE plan_id=?", (plan_id,)
+                ).fetchone()
+                if step is None or plan is None:
+                    raise KeyError(step_id)
+                if step["status"] != "running":
+                    raise ValueError("Only a running plan step can be completed")
+                status = "succeeded" if succeeded else "failed"
+                self._connection.execute(
+                    """UPDATE execution_plan_steps SET status=?,result_json=?,result_id=?,
+                       error=?,completed_at=? WHERE step_id=?""",
+                    (status, json.dumps(result, ensure_ascii=False, sort_keys=True) if result is not None else None,
+                     result_id, error, completed_at, step_id),
+                )
+                states = [
+                    row["status"] for row in self._connection.execute(
+                        "SELECT status FROM execution_plan_steps WHERE plan_id=? ORDER BY position",
+                        (plan_id,),
+                    ).fetchall()
+                ]
+                if not succeeded:
+                    plan_status = "failed"
+                elif all(value == "succeeded" for value in states):
+                    plan_status = "completed"
+                elif plan["stop_requested"]:
+                    plan_status = "paused"
+                else:
+                    plan_status = "active"
+                self._connection.execute(
+                    "UPDATE execution_plans SET status=?,updated_at=? WHERE plan_id=?",
+                    (plan_status, completed_at, plan_id),
+                )
+                self._connection.commit()
+            except Exception:
+                self._connection.rollback()
+                raise
+        return self.get_execution_plan(plan_id)
+
+    def request_execution_stop(self, plan_id: str, occurred_at: str) -> dict[str, Any]:
+        with self._lock:
+            self._connection.execute("BEGIN IMMEDIATE")
+            try:
+                plan = self._connection.execute(
+                    "SELECT * FROM execution_plans WHERE plan_id=?", (plan_id,)
+                ).fetchone()
+                if plan is None:
+                    raise KeyError(plan_id)
+                if plan["status"] in {"completed","failed","cancelled"}:
+                    raise ValueError("Execution plan is terminal")
+                running = self._connection.execute(
+                    "SELECT 1 FROM execution_plan_steps WHERE plan_id=? AND status='running'",
+                    (plan_id,),
+                ).fetchone()
+                status = "active" if running else "paused"
+                self._connection.execute(
+                    "UPDATE execution_plans SET stop_requested=1,status=?,updated_at=? WHERE plan_id=?",
+                    (status, occurred_at, plan_id),
+                )
+                self._connection.commit()
+            except Exception:
+                self._connection.rollback()
+                raise
+        return self.get_execution_plan(plan_id)
+
+    def cancel_execution_plan(self, plan_id: str, occurred_at: str) -> dict[str, Any]:
+        with self._lock:
+            self._connection.execute("BEGIN IMMEDIATE")
+            try:
+                plan = self._connection.execute(
+                    "SELECT status FROM execution_plans WHERE plan_id=?", (plan_id,)
+                ).fetchone()
+                if plan is None:
+                    raise KeyError(plan_id)
+                if plan["status"] in {"completed","failed","cancelled"}:
+                    raise ValueError("Execution plan is terminal")
+                running = self._connection.execute(
+                    "SELECT 1 FROM execution_plan_steps WHERE plan_id=? AND status='running'",
+                    (plan_id,),
+                ).fetchone()
+                if running:
+                    raise ValueError("Cannot cancel a plan while a step is running; request stop first")
+                self._connection.execute(
+                    """UPDATE execution_plan_steps SET status='cancelled'
+                       WHERE plan_id=? AND status IN ('awaiting_approval','approved')""",
+                    (plan_id,),
+                )
+                self._connection.execute(
+                    "UPDATE execution_plans SET status='cancelled',stop_requested=1,updated_at=? WHERE plan_id=?",
+                    (occurred_at, plan_id),
+                )
+                self._connection.commit()
+            except Exception:
+                self._connection.rollback()
+                raise
+        return self.get_execution_plan(plan_id)
+
+    def recover_running_execution_steps(self, occurred_at: str) -> list[dict[str, Any]]:
+        recovered: list[dict[str, Any]] = []
+        with self._lock:
+            rows = self._connection.execute(
+                "SELECT plan_id,step_id FROM execution_plan_steps WHERE status='running'"
+            ).fetchall()
+            for row in rows:
+                self._connection.execute(
+                    """UPDATE execution_plan_steps SET status='interrupted',
+                       error='Runtime restarted during execution; outcome is unknown',
+                       completed_at=? WHERE step_id=?""",
+                    (occurred_at, row["step_id"]),
+                )
+                self._connection.execute(
+                    "UPDATE execution_plans SET status='paused',stop_requested=1,updated_at=? WHERE plan_id=?",
+                    (occurred_at, row["plan_id"]),
+                )
+                recovered.append({"plan_id": row["plan_id"], "step_id": row["step_id"]})
+            self._connection.commit()
+        return recovered
+
+    def resolve_interrupted_execution_step(
+        self, plan_id: str, step_id: str, resolution: str, actor: str,
+        observed_result_id: str | None, note: str, occurred_at: str,
+    ) -> dict[str, Any]:
+        if resolution not in {"confirm_succeeded", "confirm_failed"}:
+            raise ValueError("Unsupported interrupted-step resolution")
+        if not actor.strip() or not note.strip():
+            raise ValueError("Actor and resolution note are required")
+        if resolution == "confirm_succeeded" and not observed_result_id:
+            raise ValueError("An observed result ID is required to confirm success")
+        with self._lock:
+            self._connection.execute("BEGIN IMMEDIATE")
+            try:
+                step = self._connection.execute(
+                    "SELECT status FROM execution_plan_steps WHERE step_id=? AND plan_id=?",
+                    (step_id, plan_id),
+                ).fetchone()
+                if step is None:
+                    raise KeyError(step_id)
+                if step["status"] != "interrupted":
+                    raise ValueError("Only interrupted steps can be reconciled")
+                status = "succeeded" if resolution == "confirm_succeeded" else "failed"
+                self._connection.execute(
+                    """UPDATE execution_plan_steps SET status=?,result_id=?,error=?,completed_at=?
+                       WHERE step_id=?""",
+                    (status, observed_result_id, note[:1000], occurred_at, step_id),
+                )
+                states = [row["status"] for row in self._connection.execute(
+                    "SELECT status FROM execution_plan_steps WHERE plan_id=?", (plan_id,)
+                ).fetchall()]
+                plan_status = "failed" if status == "failed" else (
+                    "completed" if all(value == "succeeded" for value in states) else "paused"
+                )
+                self._connection.execute(
+                    "UPDATE execution_plans SET status=?,stop_requested=1,updated_at=? WHERE plan_id=?",
+                    (plan_status, occurred_at, plan_id),
+                )
+                self._connection.commit()
+            except Exception:
+                self._connection.rollback()
+                raise
+        return self.get_execution_plan(plan_id)
 
     def has_table(self, table_name: str) -> bool:
         if not isinstance(table_name, str) or not table_name.replace("_", "").isalnum():
