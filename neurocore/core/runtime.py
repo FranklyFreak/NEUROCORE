@@ -36,6 +36,7 @@ from neurocore.tools.json_parser import JSONParser
 from neurocore.tools.system_info import SystemInfoService
 from neurocore.tools.workspace import WorkspaceService
 from neurocore.tools.project_backup import ProjectBackupService
+from neurocore.tools.restricted_sandbox import RestrictedSandbox
 
 
 class NeuroCore:
@@ -236,6 +237,10 @@ class NeuroCore:
             component_id="tools.project_backup", name="Project Backup", area="Agent Capabilities",
             component_type="service", description="Creates and verifies ZIP backups only for user-registered project directories, excluding known secret-file patterns and generated dependencies.",
         ),
+        ComponentDescriptor(
+            component_id="tools.restricted_sandbox", name="Restricted Sandbox", area="Agent Capabilities",
+            component_type="service", description="Executes a bounded allowlisted Python-like AST subset without imports, filesystem, network, process or reflection access.",
+        ),
     )
 
     def __init__(self, data_dir: Path, embedding_model: str | None = None) -> None:
@@ -253,6 +258,7 @@ class NeuroCore:
             config_path=self.data_dir / "workspace_root.txt",
         )
         self.project_backups = ProjectBackupService(self.data_dir)
+        self.sandbox = RestrictedSandbox()
         self.graph = GraphService(self.registry, self.store)
         self.memory = MemoryService(self.store, self.event_bus)
         self.memory_graph = MemoryGraphService(self.memory)
