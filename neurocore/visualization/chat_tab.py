@@ -405,9 +405,11 @@ class ChronicleChatTab(QWidget):
                     if item["status"] in {"failed", "interrupted", "running"}
                 ]
                 if unresolved:
+                    if plan["status"] != "paused":
+                        self.runtime.operation_ledger.request_stop(plan["plan_id"])
                     self.status.setText(
                         "План требует сверки результата прерванного/неудачного шага. "
-                        "Автоматический повтор запрещён; используй журнал операций."
+                        "Автоматический повтор запрещён; используй сверку шага или явную компенсацию."
                     )
                 else:
                     self.status.setText("Нет доступных шагов для выполнения.")
