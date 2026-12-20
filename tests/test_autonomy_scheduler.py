@@ -4,6 +4,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from neurocore.core.runtime import NeuroCore
+from neurocore.cognition.understanding import InputUnderstandingService
 
 
 class AutonomySchedulerTests(unittest.TestCase):
@@ -30,6 +31,14 @@ class AutonomySchedulerTests(unittest.TestCase):
             created_by="user:test",
             idempotency_key="autonomy-task-plan",
         )
+
+    def test_explicit_chat_action_detection_does_not_promote_questions_or_speculation(self):
+        understanding = InputUnderstandingService()
+        self.assertTrue(understanding.is_explicit_action_request("Да, это нужно зафиксировать"))
+        self.assertTrue(understanding.is_explicit_action_request("Сохрани это воспоминание"))
+        self.assertFalse(understanding.is_explicit_action_request("Привет"))
+        self.assertFalse(understanding.is_explicit_action_request("Нужно ли это зафиксировать?"))
+        self.assertFalse(understanding.is_explicit_action_request("Думаю, это надо сохранить"))
 
     def test_autonomy_requires_explicit_action_opt_in(self):
         plan = self._task_plan()

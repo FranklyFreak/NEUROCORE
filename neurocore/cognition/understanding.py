@@ -60,6 +60,16 @@ class InputUnderstandingService:
         "quotation": (r"[«»“”]", r"(^|\s)[\"'][^\n]{2,}[\"']"),
         "fact_assertion": (r"\b(меня зовут|я работаю|я живу|у меня есть|это произошло|мы сделали|я создал|я создала|я родился|я родилась|теперь меня зовут|теперь я живу|теперь я работаю)\b",),
     }
+    _ACTION_REQUEST = (
+        re.compile(
+            r"\b(сделай|создай|удали|запусти|останови|зафиксируй|сохрани|запиши|добавь|измени|перенеси|поставь|выполни|прими|отклони|подтверди)\b",
+            re.I,
+        ),
+        re.compile(
+            r"\b(нужно|надо|пора)\s+(?:это\s+)?(зафиксировать|сохранить|записать|создать|добавить|изменить|выполнить|принять|отклонить)\b",
+            re.I,
+        ),
+    )
     _TEMPORAL = (
         "сегодня", "вчера", "позавчера", "завтра", "раньше", "теперь",
         "сейчас", "потом", "однажды", "недавно", "давно", "в прошлом году",
@@ -89,6 +99,19 @@ class InputUnderstandingService:
     @staticmethod
     def _matches(text: str, patterns: tuple[str, ...]) -> bool:
         return any(re.search(pattern, text, re.I | re.UNICODE) for pattern in patterns)
+
+    def is_explicit_action_request(self, text: str) -> bool:
+        """Return true only for direct action language, not questions or speculation."""
+        if not isinstance(text, str) or not text.strip():
+            return False
+        normalized = " ".join(text.split())
+        if "?" in normalized or self._matches(normalized, self._PATTERNS["question"]):
+            return False
+        if self._matches(normalized, self._PATTERNS["quotation"]):
+            return False
+        if self._matches(normalized, self._PATTERNS["hypothesis_or_opinion"]):
+            return False
+        return any(pattern.search(normalized) for pattern in self._ACTION_REQUEST)
 
     def understand(self, text: str, message_id: str) -> MessageUnderstanding:
         if not isinstance(text, str) or not text.strip():

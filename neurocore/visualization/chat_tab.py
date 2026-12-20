@@ -29,7 +29,20 @@ class _ChatWorker(QRunnable):
                 self.user_text,
                 on_delta=lambda fragment, ttft: self.signals.delta.emit(fragment, ttft),
             )
-            self.signals.finished.emit(result)
+            proposal = None
+            proposal_error = None
+            if self.runtime.input_understanding.is_explicit_action_request(self.user_text):
+                try:
+                    proposal = self.runtime.agent.propose(
+                        "Пользовательская команда из последнего сообщения: " + self.user_text
+                    )
+                except Exception as exc:
+                    proposal_error = f"{type(exc).__name__}: {exc}"
+            self.signals.finished.emit({
+                "message": result,
+                "proposal": proposal,
+                "proposal_error": proposal_error,
+            })
         except Exception as exc:
             self.signals.failed.emit(f"{type(exc).__name__}: {exc}")
 
@@ -784,12 +797,26 @@ class ChronicleChatTab(QWidget):
         if ttft_ms is not None:
             self.status.setText(f"Хроника отвечает · TTFT {ttft_ms} мс")
 
-    def _on_finished(self, message: object) -> None:
+    def _on_finished(self, result: object) -> None:
         self._worker = None
         self._busy = False
         self._active_kind = None
         self._render_history()
-        self.status.setText("Ответ получен. Диалог не изменяет когнитивную память и состояние системы.")
+        if isinstance(result, dict) and "message" in result:
+            proposal = result.get("proposal")
+            proposal_error = result.get("proposal_error")
+            if proposal is not None:
+                self.status.setText("Команда распознана. Хроника подготовила конкретное действие для исполнения.")
+                self._update_controls()
+                self._on_proposal_ready(proposal)
+                return
+            if proposal_error:
+                self.status.setText(
+                    "Ответ получен, но действие не подготовлено: " + str(proposal_error)
+                )
+                self._update_controls()
+                return
+        self.status.setText("Ответ получен. Для изменения состояния требуется отдельное подтверждённое действие.")
         self._update_controls()
 
     def _on_failed(self, error: str) -> None:
