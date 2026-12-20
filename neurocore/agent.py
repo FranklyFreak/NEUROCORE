@@ -114,7 +114,7 @@ class AgentController:
         "workspace.write": {"path": "relative UTF-8 file in legacy text workspace; do not use for project sandbox", "content": "UTF-8 text", "overwrite": "boolean?"},
         "file.list": {"path": "relative directory; omit or use empty string for sandbox root?", "limit": "1..500?", "recursive": "boolean?"},
         "file.stat": {"path": "relative sandbox path"},
-        "file.read": {"path": "relative sandbox file; result is base64"},
+        "file.read": {"path": "relative sandbox file", "offset_bytes": "non-negative integer?", "length_bytes": "1..6000 bytes?; use next_offset_bytes to continue"},
         "file.write": {"path": "relative sandbox path", "content_base64": "base64 bytes", "overwrite": "boolean?"},
         "file.write_text": {"path": "relative sandbox path", "content": "UTF-8 text", "overwrite": "boolean?"},
         "file.mkdir": {"path": "relative sandbox directory", "parents": "boolean?"},
@@ -579,7 +579,7 @@ class AgentController:
             "workspace.write": ({"path", "content", "overwrite"}, {"path", "content"}),
             "file.list": ({"path", "limit", "recursive"}, set()),
             "file.stat": ({"path"}, {"path"}),
-            "file.read": ({"path"}, {"path"}),
+            "file.read": ({"path", "offset_bytes", "length_bytes"}, {"path"}),
             "file.write": ({"path", "content_base64", "overwrite"}, {"path", "content_base64"}),
             "file.write_text": ({"path", "content", "overwrite"}, {"path", "content"}),
             "file.mkdir": ({"path", "parents"}, {"path"}),
@@ -638,8 +638,20 @@ class AgentController:
         ):
             raise AgentPolicyError("older_than_days must be an integer between 1 and 36500")
         if "limit" in args:
-            if not isinstance(args["limit"], int) or not 1 <= args["limit"] <= 500:
+            if isinstance(args["limit"], bool) or not isinstance(args["limit"], int) or not 1 <= args["limit"] <= 500:
                 raise AgentPolicyError("Workspace list limit must be between 1 and 500")
+        if "offset_bytes" in args and (
+            isinstance(args["offset_bytes"], bool)
+            or not isinstance(args["offset_bytes"], int)
+            or args["offset_bytes"] < 0
+        ):
+            raise AgentPolicyError("offset_bytes must be a non-negative integer")
+        if "length_bytes" in args and (
+            isinstance(args["length_bytes"], bool)
+            or not isinstance(args["length_bytes"], int)
+            or not 1 <= args["length_bytes"] <= 6000
+        ):
+            raise AgentPolicyError("length_bytes must be between 1 and 6000")
         for flag in ("overwrite", "recursive", "parents"):
             if flag in args and not isinstance(args[flag], bool):
                 raise AgentPolicyError(f"{flag} must be boolean")
@@ -953,7 +965,11 @@ class AgentController:
                 elif proposal.action_type == "file.stat":
                     result = self.runtime.file_sandbox.stat(args["path"])
                 elif proposal.action_type == "file.read":
-                    result = self.runtime.file_sandbox.read(args["path"])
+                    result = self.runtime.file_sandbox.read(
+                        args["path"],
+                        offset_bytes=args.get("offset_bytes", 0),
+                        length_bytes=args.get("length_bytes", self.runtime.file_sandbox.MAX_READ_CHUNK_BYTES),
+                    )
                 elif proposal.action_type == "file.write":
                     result = self.runtime.file_sandbox.write(
                         args["path"], args["content_base64"], overwrite=args.get("overwrite", False),
