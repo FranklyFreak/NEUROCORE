@@ -466,6 +466,12 @@ class AgentController:
                 if isinstance(value, str) and len(value.encode("utf-8")) > limit:
                     raise AgentPolicyError(f"String argument is too long: {key}")
 
+        if "older_than_days" in args and (
+            isinstance(args["older_than_days"], bool)
+            or not isinstance(args["older_than_days"], int)
+            or not 1 <= args["older_than_days"] <= 36500
+        ):
+            raise AgentPolicyError("older_than_days must be an integer between 1 and 36500")
         if "limit" in args:
             if not isinstance(args["limit"], int) or not 1 <= args["limit"] <= 500:
                 raise AgentPolicyError("Workspace list limit must be between 1 and 500")
@@ -476,7 +482,10 @@ class AgentController:
             if isinstance(capacity, bool) or not isinstance(capacity, int) or not 1 <= capacity <= 100:
                 raise AgentPolicyError("Working-context capacity must be an integer between 1 and 100")
 
-        numeric_ranges = {"priority": (0.0, 1.0), "strength": (0.0, 1.0)}
+        numeric_ranges = {
+            "priority": (0.0, 1.0), "strength": (0.0, 1.0),
+            "importance_below": (0.0, 1.0),
+        }
         for key, (minimum, maximum) in numeric_ranges.items():
             if key in args:
                 value = args[key]
@@ -581,6 +590,8 @@ class AgentController:
                 else "tools.workspace" if action_type.startswith("workspace.")
                 else "tools.project_backup" if action_type.startswith("backup.")
                 else "tools.restricted_sandbox" if action_type == "sandbox.execute"
+                else "cognition.feedback" if action_type == "feedback.record"
+                else "memory.retention" if action_type.startswith("memory.retention.")
                 else None
             )
             if target_component_id is None:
