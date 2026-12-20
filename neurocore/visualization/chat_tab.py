@@ -142,6 +142,7 @@ class ChronicleChatTab(QWidget):
         self.plan_button = QPushButton("Предложить план")
         self.continue_plan_button = QPushButton("Продолжить план")
         self.cancel_plan_button = QPushButton("Отменить план")
+        self.reconcile_button = QPushButton("Сверить прерванный шаг")
         self.cancel_button = QPushButton("Стоп")
         self.clear_button = QPushButton("Очистить диалог")
         controls.addWidget(self.send_button)
@@ -150,6 +151,7 @@ class ChronicleChatTab(QWidget):
         controls.addWidget(self.plan_button)
         controls.addWidget(self.continue_plan_button)
         controls.addWidget(self.cancel_plan_button)
+        controls.addWidget(self.reconcile_button)
         controls.addWidget(self.cancel_button)
         controls.addStretch(1)
         controls.addWidget(self.clear_button)
@@ -160,6 +162,7 @@ class ChronicleChatTab(QWidget):
         self.plan_button.clicked.connect(self.propose_plan)
         self.continue_plan_button.clicked.connect(self.continue_plan)
         self.cancel_plan_button.clicked.connect(self.cancel_plan)
+        self.reconcile_button.clicked.connect(self.reconcile_interrupted)
         self.cancel_button.clicked.connect(self.cancel_request)
         self.clear_button.clicked.connect(self.clear_dialog)
         self.cancel_button.setEnabled(False)
@@ -167,6 +170,7 @@ class ChronicleChatTab(QWidget):
         self.autonomous_button.setEnabled(False)
         self.continue_plan_button.setEnabled(False)
         self.cancel_plan_button.setEnabled(False)
+        self.reconcile_button.setEnabled(False)
 
     def _render_history(self) -> None:
         lines = []
@@ -447,7 +451,7 @@ class ChronicleChatTab(QWidget):
         self._worker = None
         self._busy = False
         self._active_kind = None
-        last = plan["steps"][-1]
+        last = next(item for item in reversed(plan["steps"]) if item["status"] == "succeeded")
         succeeded = [item for item in plan["steps"] if item["status"] == "succeeded"]
         self.status.setText(
             f"Шаг выполнен · {len(succeeded)}/{len(plan['steps'])}. "
@@ -463,6 +467,53 @@ class ChronicleChatTab(QWidget):
             f"Шаг плана не выполнен: {error}. План приостановлен; автоматического повтора не будет."
         )
         self._update_controls()
+
+    def reconcile_interrupted(self) -> None:
+        if not self._active_plan_id or self._busy:
+            return
+        try:
+            plan = self.runtime.operation_ledger.get_plan(self._active_plan_id)
+            step = next(item for item in plan["steps"] if item["status"] == "interrupted")
+            answer = QMessageBox.question(
+                self, "Сверка прерванного шага",
+                f"Шаг {step['position'] + 1}: {step['action_type']}\n"
+                "После аварийного завершения результат неизвестен. Ты проверил фактическое состояние?\n\n"
+                "Да — операция точно выполнена. Нет — операция точно не выполнена.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Cancel,
+            )
+            if answer == QMessageBox.StandardButton.Cancel:
+                return
+            result_id = None
+            if answer == QMessageBox.StandardButton.Yes:
+                result_id, ok = QInputDialog.getText(
+                    self, "ID фактического результата",
+                    "Введи реальный ID созданного/изменённого объекта:",
+                )
+                if not ok or not result_id.strip():
+                    return
+                resolution = "confirm_succeeded"
+            else:
+                resolution = "confirm_failed"
+            note, ok = QInputDialog.getMultiLineText(
+                self, "Основание сверки",
+                "Опиши, что именно проверено:",
+            )
+            if not ok or not note.strip():
+                return
+            updated = self.runtime.operation_ledger.resolve_interrupted(
+                plan["plan_id"], step["step_id"], resolution,
+                actor="user:desktop_interface",
+                observed_result_id=result_id.strip() if result_id else None,
+                note=note,
+            )
+            self.status.setText(
+                f"Результат шага сверён вручную: {updated['steps'][step['position']]['status']}. "
+                "Автоматического повтора не было."
+            )
+            self._update_controls()
+        except Exception as exc:
+            self.status.setText(f"Не удалось сверить шаг: {type(exc).__name__}: {exc}")
 
     def continue_plan(self) -> None:
         self._advance_plan(explicit_resume=True)
@@ -518,6 +569,7 @@ class ChronicleChatTab(QWidget):
         plan = self.runtime.operation_ledger.get_plan(self._active_plan_id) if self._active_plan_id and self.runtime.operation_ledger.available else None
         self.continue_plan_button.setEnabled(bool(plan and plan["status"] == "paused" and not self._busy))
         self.cancel_plan_button.setEnabled(bool(plan and plan["status"] not in {"completed", "failed", "cancelled"} and not self._busy))
+        self.reconcile_button.setEnabled(bool(plan and any(item["status"] == "interrupted" for item in plan["steps"]) and not self._busy))
         self.cancel_button.setEnabled(self._busy)
         self.clear_button.setEnabled(not self._busy)
 
