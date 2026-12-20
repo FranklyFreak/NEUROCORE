@@ -446,6 +446,15 @@ class AgentController:
             "workspace.list": ({"path", "limit"}, set()),
             "workspace.read": ({"path"}, {"path"}),
             "workspace.write": ({"path", "content", "overwrite"}, {"path", "content"}),
+            "file.list": ({"path", "limit", "recursive"}, set()),
+            "file.stat": ({"path"}, {"path"}),
+            "file.read": ({"path"}, {"path"}),
+            "file.write": ({"path", "content_base64", "overwrite"}, {"path", "content_base64"}),
+            "file.mkdir": ({"path", "parents"}, {"path"}),
+            "file.delete": ({"path", "recursive"}, {"path"}),
+            "file.copy": ({"source", "destination", "overwrite"}, {"source", "destination"}),
+            "file.move": ({"source", "destination", "overwrite"}, {"source", "destination"}),
+            "file.rename": ({"path", "new_name", "overwrite"}, {"path", "new_name"}),
             "backup.list": ({"project"}, set()),
             "backup.verify": ({"backup_name"}, {"backup_name"}),
             "backup.create": ({"project"}, {"project"}),
@@ -471,6 +480,7 @@ class AgentController:
             "target_concept_id", "transition", "expected_status", "rationale", "reason",
             "destination_component_id", "status", "event_date", "candidate_id", "decision",
             "text", "path", "content", "project", "backup_name", "source", "message_id", "rating", "note",
+            "content_base64", "destination", "new_name",
         }
         for key, value in args.items():
             if key in string_fields:
@@ -480,8 +490,9 @@ class AgentController:
                     raise AgentPolicyError(f"Invalid string argument: {key}")
                 limit = (
                     20_000 if key == "source"
+                    else 24_000_000 if key == "content_base64"
                     else 1_000_000 if key in {"text", "content"}
-                    else 1024 if key == "path"
+                    else 1024 if key in {"path", "destination", "new_name"}
                     else 256 if key.endswith("_id")
                     else 8000
                 )
@@ -497,8 +508,9 @@ class AgentController:
         if "limit" in args:
             if not isinstance(args["limit"], int) or not 1 <= args["limit"] <= 500:
                 raise AgentPolicyError("Workspace list limit must be between 1 and 500")
-        if "overwrite" in args and not isinstance(args["overwrite"], bool):
-            raise AgentPolicyError("Workspace overwrite flag must be boolean")
+        for flag in ("overwrite", "recursive", "parents"):
+            if flag in args and not isinstance(args[flag], bool):
+                raise AgentPolicyError(f"{flag} must be boolean")
         if "capacity" in args:
             capacity = args["capacity"]
             if isinstance(capacity, bool) or not isinstance(capacity, int) or not 1 <= capacity <= 100:
