@@ -243,7 +243,10 @@ class NeuroCore:
         self.persona = PersonaProfileService(self.data_dir, self)
         self.system_info = SystemInfoService(self.data_dir)
         self.json_parser = JSONParser()
-        self.workspace = WorkspaceService(self.data_dir / "workspace")
+        self.workspace = WorkspaceService(
+            self.data_dir / "workspace",
+            config_path=self.data_dir / "workspace_root.txt",
+        )
         self.graph = GraphService(self.registry, self.store)
         self.memory = MemoryService(self.store, self.event_bus)
         self.memory_graph = MemoryGraphService(self.memory)
