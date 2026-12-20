@@ -1450,8 +1450,12 @@ class SQLiteStore:
     ) -> dict[str, Any]:
         if resolution not in {"confirm_succeeded", "confirm_failed"}:
             raise ValueError("Unsupported interrupted-step resolution")
-        if not actor.strip() or not note.strip():
-            raise ValueError("Actor and resolution note are required")
+        if not isinstance(actor, str) or not actor.strip():
+            raise ValueError("A valid resolution actor is required")
+        if not isinstance(note, str) or not note.strip():
+            raise ValueError("A resolution note is required")
+        if observed_result_id is not None and not isinstance(observed_result_id, str):
+            raise ValueError("Observed result ID must be a string")
         if resolution == "confirm_succeeded" and not observed_result_id:
             raise ValueError("An observed result ID is required to confirm success")
         with self._lock:
