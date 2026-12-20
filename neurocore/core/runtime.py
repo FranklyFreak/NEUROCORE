@@ -123,7 +123,7 @@ class NeuroCore:
         ComponentDescriptor(
             component_id="llm.cognitive_context_builder", name="Cognitive Context Builder", area="LLM Integration",
             component_type="service", description="Builds bounded read-only snapshots from real Runtime services.",
-            dependencies=("memory.memory_service", "working_memory.service", "tasks.task_service", "goals.goal_service", "attention.attention_service"),
+            dependencies=("memory.memory_service", "working_memory.service", "tasks.task_service", "goals.goal_service", "attention.attention_service", "cognition.memory_intake"),
         ),
         ComponentDescriptor(
             component_id="llm.llm_service", name="LLM Service", area="LLM Integration",
@@ -161,7 +161,7 @@ class NeuroCore:
             dependencies=(
                 "conversation.service", "llm.agent_proposal_service", "goals.goal_service",
                 "tasks.task_service", "working_memory.service", "memory.memory_service",
-                "knowledge.concept_service", "attention.attention_service", "core.event_bus",
+                "knowledge.concept_service", "attention.attention_service", "cognition.memory_intake", "core.event_bus",
             ),
         ),
         ComponentDescriptor(
