@@ -122,6 +122,11 @@ class ConversationService:
             history_text = "\n".join(reversed(history_lines))
             user_message_id = str(uuid4())
             interpretation = self.understanding.understand(user_text, user_message_id)
+            candidate_proposals = self.runtime.memory_intake.propose(interpretation)
+            candidate_json = json.dumps(
+                [candidate.to_dict() for candidate in candidate_proposals],
+                ensure_ascii=False, sort_keys=True,
+            )
             import json
             interpretation_json = json.dumps(interpretation.to_dict(), ensure_ascii=False, sort_keys=True)
             prompt = (
@@ -131,6 +136,9 @@ class ConversationService:
                 f"История диалога:\n{history_text or '(начало диалога)'}\n\n"
                 "Консервативные языковые сигналы нового сообщения (эвристика, не установленная истина):\n"
                 f"{interpretation_json}\n\n"
+                "Кандидаты воспоминаний — только предложения на проверку, не подтверждённые знания. "
+                "Не говори, что они уже сохранены как факты:\\n"
+                f"{candidate_json}\\n\\n"
                 f"Новое сообщение пользователя:\n{user_text}"
             )
             if not self.runtime.model_request_lock.acquire(blocking=False):
@@ -159,6 +167,7 @@ class ConversationService:
                     "request_id": request_id,
                     "user_message_id": user_message.message_id,
                     "understanding": interpretation.to_dict(),
+                    "memory_candidate_ids": [candidate.candidate_id for candidate in candidate_proposals],
                     "assistant_message_id": assistant_message.message_id,
                     "provider": response.provider,
                     "model": response.model,
