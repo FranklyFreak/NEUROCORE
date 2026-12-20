@@ -13,7 +13,7 @@ from typing import Any
 from uuid import uuid4
 from datetime import datetime, timezone
 
-from neurocore.cognition.understanding import ExtractedClaim, MessageUnderstanding
+from neurocore.cognition.understanding import ExtractedClaim, MessageUnderstanding, InputUnderstandingService
 from neurocore.memory.service import MemoryService
 
 
