@@ -31,14 +31,18 @@ class _ChatWorker(QRunnable):
         try:
             # Route every user turn before the conversational reply. The live
             # Runtime capability catalog, not prompt-snapshot truncation, is authoritative.
-            proposal = self.runtime.agent.propose_if_needed(
-                "Проверь, требуется ли инструментальное действие для сообщения пользователя. "
-                "Если требуется, выбери только одну зарегистрированную возможность.\n\n"
-                + self.user_text
-            )
-            if proposal is not None and proposal.action_type in self.runtime.agent.READ_ONLY_ACTIONS:
-                executed_action = proposal.action_type
-                tool_result = self.runtime.agent.execute_read_only(proposal.proposal_id)
+            try:
+                proposal = self.runtime.agent.propose_if_needed(
+                    "Проверь, требуется ли инструментальное действие для сообщения пользователя. "
+                    "Если требуется, выбери только одну зарегистрированную возможность.\\n\\n"
+                    + self.user_text
+                )
+                if proposal is not None and proposal.action_type in self.runtime.agent.READ_ONLY_ACTIONS:
+                    executed_action = proposal.action_type
+                    tool_result = self.runtime.agent.execute_read_only(proposal.proposal_id)
+                    proposal = None
+            except Exception as exc:
+                proposal_error = f"{type(exc).__name__}: {exc}"
                 proposal = None
 
             result = self.runtime.conversation.send(
