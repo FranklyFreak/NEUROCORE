@@ -415,6 +415,8 @@ class NeuroCore:
             raise RuntimeError(
                 "A plan step is still executing. Request stop and wait for its checkpoint before closing Runtime."
             )
+        if not self.memory_intake.close(timeout=310.0):
+            raise RuntimeError("Semantic memory extraction did not stop before Runtime shutdown")
         if not self.agent.close(timeout=310.0):
             raise RuntimeError("Agent proposal did not stop before Runtime shutdown")
         if not self.conversation.close(timeout=310.0):
