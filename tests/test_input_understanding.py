@@ -74,5 +74,21 @@ class InputUnderstandingServiceTests(unittest.TestCase):
             self.service.understand("Сообщение", "")
 
 
+    def test_explicit_correction_is_extracted_as_current_claim(self):
+        result = self.service.understand("Нет, меня зовут Валера.", "message-correction")
+        self.assertIn("correction", result.categories)
+        self.assertFalse(result.contains_negation)
+        self.assertEqual(len(result.claims), 1)
+        claim = result.claims[0]
+        self.assertTrue(claim.correction_intent)
+        self.assertEqual(claim.temporal_relation, "unspecified")
+        self.assertEqual(claim.object, "Валера")
+
+    def test_temporal_change_is_distinguished_from_past_history(self):
+        current = self.service.understand("Теперь я живу в Риге.", "message-current")
+        past = self.service.understand("Раньше я жил в Таллине.", "message-past")
+        self.assertEqual(current.claims[0].temporal_relation, "current")
+        self.assertEqual(past.claims[0].temporal_relation, "past")
+
 if __name__ == "__main__":
     unittest.main()
