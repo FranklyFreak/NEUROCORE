@@ -1136,7 +1136,8 @@ class MigrationTests(unittest.TestCase):
         with TemporaryDirectory() as temp:
             data_dir = Path(temp)
             path, memory_id = self._create_schema16_database(data_dir)
-            store = SQLiteStore(path)
+            with patch.object(SQLiteStore, "SCHEMA_VERSION", 17):
+                store = SQLiteStore(path)
             try:
                 self.assertEqual(
                     store._connection.execute("SELECT value FROM metadata WHERE key='schema_version'").fetchone()[0],
