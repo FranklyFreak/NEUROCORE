@@ -1553,6 +1553,16 @@ class SQLiteStore:
                 self._connection.rollback()
                 raise
 
+    def get_conversation_message(self, message_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._connection.execute(
+                "SELECT * FROM conversation_messages WHERE message_id=?",
+                (message_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        return {**dict(row), "metadata": json.loads(row["metadata_json"])}
+
     def list_conversation_messages(self, limit: int = 40) -> list[dict[str, Any]]:
         if not isinstance(limit, int) or not 1 <= limit <= 100000:
             raise ValueError("limit must be between 1 and 100000")
