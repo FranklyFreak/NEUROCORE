@@ -291,5 +291,31 @@ class ConversationServiceTests(unittest.TestCase):
         self.assertIsNotNone(candidate.structured_claim["reported_at"])
         self.assertEqual(candidate.structured_claim["temporal_policy"], "preserve_history_no_automatic_overwrite")
 
+
+    def test_conversation_history_survives_runtime_restart(self):
+        self.runtime.conversation.send("Сообщение для восстановления")
+        saved = self.runtime.conversation.history()
+        self.assertEqual(len(saved), 2)
+        data_dir = Path(self.temp_dir.name)
+        self.runtime.close()
+        self.runtime = NeuroCore(data_dir)
+        restored = self.runtime.conversation.history()
+        self.assertEqual(
+            [(item.role, item.content, item.message_id) for item in restored],
+            [(item.role, item.content, item.message_id) for item in saved],
+        )
+        self.assertIn("Сообщение для восстановления", self.runtime.store.list_conversation_messages()[-2]["content"])
+
+    def test_clear_history_deletes_persistent_dialogue_only(self):
+        memory = self.runtime.memory.create("semantic", "Не удалять", "test:history")
+        self.runtime.conversation.send("Удаляемая реплика")
+        self.assertEqual(len(self.runtime.store.list_conversation_messages()), 2)
+        self.runtime.conversation.clear_history()
+        self.assertEqual(self.runtime.store.list_conversation_messages(), [])
+        self.assertEqual(self.runtime.memory.get(memory.memory_id).content, "Не удалять")
+        self.runtime.close()
+        self.runtime = NeuroCore(Path(self.temp_dir.name))
+        self.assertEqual(self.runtime.conversation.history(), ())
+
 if __name__ == "__main__":
     unittest.main()
