@@ -161,7 +161,10 @@ class ConversationService:
                 self._messages = self._messages[-self.max_turns * 2:]
 
             interpretation = self.understanding.understand(user_text, user_message_id)
-            appraisal = self.runtime.appraisal.evaluate(user_text, interpretation)
+            appraisal = self.runtime.appraisal.evaluate(
+                user_text, interpretation,
+                calibration_offset=self.runtime.feedback.calibration_offset(),
+            )
             import json
             appraisal_json = json.dumps(
                 appraisal.to_dict(), ensure_ascii=False, sort_keys=True,
