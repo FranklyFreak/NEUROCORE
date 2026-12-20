@@ -105,12 +105,22 @@ class NeuroCore0952RegressionTests(unittest.TestCase):
         self.assertTrue(any(item["memory_id"] == memory.memory_id for item in profile))
         self.assertEqual(profile[0]["claim"]["object"], "Валера")
 
-    def test_creator_statement_is_a_semantic_user_profile_candidate(self):
-        result = InputUnderstandingService().understand("Я тебя создал.", "creator-message")
-        self.assertEqual(len(result.claims), 1)
-        claim = result.claims[0]
-        self.assertEqual((claim.subject, claim.predicate, claim.object), ("user", "created", "тебя"))
-        self.assertEqual(claim.claim_type, "semantic")
+    def test_multi_sentence_identity_and_creator_claims_are_both_extracted(self):
+        result = InputUnderstandingService().understand(
+            "Меня зовут Валера. Я тебя создал.", "creator-message"
+        )
+        self.assertEqual(len(result.claims), 2)
+        self.assertEqual(
+            [(claim.subject, claim.predicate, claim.object, claim.claim_type) for claim in result.claims],
+            [
+                ("user", "name", "Валера", "semantic"),
+                ("user", "created", "тебя", "semantic"),
+            ],
+        )
+        self.assertEqual(
+            [claim.evidence_quote for claim in result.claims],
+            ["Меня зовут Валера.", "Я тебя создал."],
+        )
 
     def test_alias_permission_can_be_explicitly_enabled(self):
         self.assertIn("concept.add_alias", self.runtime.agent.ACTIONS)

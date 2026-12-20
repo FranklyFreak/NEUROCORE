@@ -106,56 +106,72 @@ class InputUnderstandingService:
         folded = normalized.casefold()
         temporal = tuple(marker for marker in self._TEMPORAL if marker in folded)
         question = "question" in categories
-        correction_intent = "correction" in categories
-        claim_text = self._CORRECTION_PREFIX.sub("", normalized, count=1)
-        # A leading "Нет, ..." is a correction marker, not negation of the new claim.
-        negation_text = claim_text if correction_intent else normalized
-        negation = bool(self._NEGATION.search(negation_text))
+        negation = bool(self._NEGATION.search(normalized))
         if not categories:
             confidence = 0.2
         elif len(categories) == 1:
             confidence = 0.72
         else:
             confidence = max(0.35, 0.72 - 0.08 * (len(categories) - 1))
+
+        # Parse independently bounded sentences: one question or hypothesis must
+        # not suppress a separate explicit factual statement in the same message.
+        segments = [
+            part.strip() for part in re.split(r"(?<=[.!?])\\s+", normalized)
+            if part.strip()
+        ] or [normalized]
         claims: list[ExtractedClaim] = []
-        matched_claim = next(
-            ((pattern, subject, predicate, claim_type, polarity, pattern.match(claim_text))
-             for pattern, subject, predicate, claim_type, polarity in self._CLAIM_PATTERNS
-             if pattern.match(claim_text)),
-            None,
-        )
-        explicit_negative_claim = bool(
-            matched_claim and matched_claim[4] == "negative"
-            and matched_claim[3] == "semantic"
-            and "preference_or_rule" in categories
-        )
-        unsafe_for_claim = (
-            question or (negation and not explicit_negative_claim)
-            or "hypothesis_or_opinion" in categories
-            or "quotation" in categories
-        )
-        if not unsafe_for_claim and matched_claim is not None:
+        for segment in segments:
+            segment_categories = [
+                name for name, patterns in self._PATTERNS.items()
+                if self._matches(segment, patterns)
+            ]
+            segment_correction = "correction" in segment_categories
+            claim_text = self._CORRECTION_PREFIX.sub("", segment, count=1)
+            segment_negation_text = claim_text if segment_correction else segment
+            segment_negation = bool(self._NEGATION.search(segment_negation_text))
+            matched_claim = next(
+                ((pattern, subject, predicate, claim_type, polarity, pattern.match(claim_text))
+                 for pattern, subject, predicate, claim_type, polarity in self._CLAIM_PATTERNS
+                 if pattern.match(claim_text)),
+                None,
+            )
+            explicit_negative_claim = bool(
+                matched_claim and matched_claim[4] == "negative"
+                and matched_claim[3] == "semantic"
+                and "preference_or_rule" in segment_categories
+            )
+            unsafe_for_claim = (
+                "question" in segment_categories
+                or (segment_negation and not explicit_negative_claim)
+                or "hypothesis_or_opinion" in segment_categories
+                or "quotation" in segment_categories
+            )
+            if unsafe_for_claim or matched_claim is None:
+                continue
             _pattern, subject, predicate, claim_type, polarity, match = matched_claim
             value = match.group(1).strip(" .,!?:;")
-            if value:
-                temporal_marker = next(
-                    (marker for marker in temporal if marker in folded),
-                    None,
-                )
-                relation = (
-                    "past" if temporal_marker in {"вчера", "позавчера", "раньше", "давно", "в прошлом году", "на прошлой неделе"}
-                    else "future" if temporal_marker in {"завтра", "потом", "в следующий раз"}
-                    else "current" if temporal_marker in {"теперь", "сейчас", "сегодня"}
-                    else "unspecified"
-                )
-                claims.append(ExtractedClaim(
-                    subject=subject, predicate=predicate, object=value,
-                    claim_type=claim_type, polarity=polarity,
-                    temporal_marker=temporal_marker,
-                    evidence_quote=normalized, confidence=0.68,
-                    temporal_relation=relation,
-                    correction_intent=correction_intent,
-                ))
+            if not value:
+                continue
+            segment_folded = segment.casefold()
+            segment_temporal = tuple(
+                marker for marker in self._TEMPORAL if marker in segment_folded
+            )
+            temporal_marker = segment_temporal[0] if segment_temporal else None
+            relation = (
+                "past" if temporal_marker in {"вчера", "позавчера", "раньше", "давно", "в прошлом году", "на прошлой неделе"}
+                else "future" if temporal_marker in {"завтра", "потом", "в следующий раз"}
+                else "current" if temporal_marker in {"теперь", "сейчас", "сегодня"}
+                else "unspecified"
+            )
+            claims.append(ExtractedClaim(
+                subject=subject, predicate=predicate, object=value,
+                claim_type=claim_type, polarity=polarity,
+                temporal_marker=temporal_marker,
+                evidence_quote=segment, confidence=0.68,
+                temporal_relation=relation,
+                correction_intent=segment_correction,
+            ))
         return MessageUnderstanding(
             message_id=message_id,
             categories=categories or ("ambiguous_or_unclassified",),
