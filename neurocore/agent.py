@@ -232,7 +232,7 @@ class AgentController:
             return "tools.system_time"
         if action_type == "json.parse":
             return "tools.json_parser"
-         if action_type.startswith("file."):
+        if action_type.startswith("file."):
             return "tools.file_sandbox"
         if action_type.startswith("backup."):
             return "tools.project_backup"
