@@ -27,6 +27,7 @@ class MemoryRetentionServiceTests(unittest.TestCase):
                 if after_memory_id is None or item.memory_id > after_memory_id
             ][:limit])
         )
+        self.runtime.emit = Mock()
         self.memory = Mock()
         self.service = MemoryRetentionService(self.memory, self.runtime)
 
