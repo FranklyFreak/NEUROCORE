@@ -238,7 +238,7 @@ class CognitiveContextBuilder:
         seen_links: set[str] = set()
         for memory_id in base_ids:
             try:
-                links = self.runtime.memory.links(memory_id)
+                links = self.runtime.memory.links(memory_id, limit=self.association_limit)
             except Exception as exc:
                 retrieval_diagnostics["graph"] = f"unavailable: {type(exc).__name__}: {str(exc)[:200]}"
                 links = []
@@ -267,11 +267,11 @@ class CognitiveContextBuilder:
                         }
         try:
             retrieved_ids = set(ranked)
-            for item in self.runtime.knowledge.memory_links():
+            for item in self.runtime.knowledge.memory_links(memory_ids=list(retrieved_ids)[:100], limit=self.association_limit):
                 if item.memory_id not in retrieved_ids or len(concept_evidence) >= self.association_limit:
                     continue
                 concept = self.runtime.knowledge.get_concept(item.concept_id)
-                relations = self.runtime.knowledge.relations(item.concept_id)
+                relations = self.runtime.knowledge.relations(item.concept_id, limit=self.association_limit)
                 concept_evidence.append({
                     "concept_id": concept.concept_id,
                     "canonical_name": self._clip(concept.canonical_name),
