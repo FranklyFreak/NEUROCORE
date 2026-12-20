@@ -29,6 +29,7 @@ class FeedbackService:
                 if isinstance(item, dict)
                 and isinstance(item.get("feedback_id"), str)
                 and isinstance(item.get("message_id"), str)
+                and isinstance(item.get("rating"), str)
                 and item.get("rating") in {"important", "not_important", "accurate", "inaccurate"}
             ]
         except (OSError, UnicodeError, json.JSONDecodeError):
@@ -53,7 +54,7 @@ class FeedbackService:
     ) -> dict[str, Any]:
         if not isinstance(message_id, str) or not message_id.strip() or len(message_id) > 256:
             raise ValueError("A persisted source message ID is required")
-        if rating not in {"important", "not_important", "accurate", "inaccurate"}:
+        if not isinstance(rating, str) or rating not in {"important", "not_important", "accurate", "inaccurate"}:
             raise ValueError("Unsupported feedback rating")
         if not isinstance(actor, str) or not actor.strip():
             raise ValueError("Feedback actor is required")
