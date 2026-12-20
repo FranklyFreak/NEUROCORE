@@ -5,7 +5,7 @@ import json
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from PySide6.QtCore import Qt, QTimer, QDateTime
+from PySide6.QtCore import Qt, QTimer, QDateTime, QEvent
 from PySide6.QtWidgets import (
     QComboBox, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMainWindow,
     QMessageBox, QPlainTextEdit, QSplitter, QTabWidget, QVBoxLayout, QWidget,
@@ -41,6 +41,9 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("NEUROCORE — обозреватель когнитивной системы")
         self.resize(1500, 940)
         self._build_ui()
+        # Real keyboard/mouse interaction resets the heartbeat idle timer.
+        for widget in [self, *self.findChildren(QWidget)]:
+            widget.installEventFilter(self)
         self.refresh()
         self.refresh_memories()
         self.refresh_concepts()
@@ -1237,6 +1240,18 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Не удалось переклассифицировать связь", str(exc)); return
         self.reclassify_rationale.clear()
         self.refresh_memories(select_id=next(iter(self.selected_memory_ids)))
+
+    def eventFilter(self, watched, event):  # noqa: N802 - Qt API name
+        if event.type() in {
+            QEvent.Type.MouseButtonPress,
+            QEvent.Type.MouseButtonDblClick,
+            QEvent.Type.KeyPress,
+            QEvent.Type.Wheel,
+            QEvent.Type.TouchBegin,
+            QEvent.Type.TabletPress,
+        }:
+            self.runtime.heartbeat.notify_activity()
+        return super().eventFilter(watched, event)
 
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt API name
         try:
