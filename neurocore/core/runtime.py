@@ -31,6 +31,7 @@ from neurocore.cognition.executive import OperationLedger, ExecutionPlanService,
 from neurocore.cognition.autonomy import AutonomyScheduler
 from neurocore.cognition.heartbeat import HeartbeatService
 from neurocore.cognition.persona import PersonaProfileService
+from neurocore.cognition.appraisal import AppraisalService
 
 
 class NeuroCore:
@@ -210,6 +211,11 @@ class NeuroCore:
             component_type="service", description="Loads an editable local personality profile, keeps it separate from memory and permissions, and applies it as bounded style guidance to dialogue and cognition prompts.",
             dependencies=("storage.sqlite_store", "core.event_bus"),
         ),
+        ComponentDescriptor(
+            component_id="cognition.appraisal", name="Appraisal Service", area="Dialogue Cognition",
+            component_type="service", description="Produces explainable heuristic salience and emotion-language labels without asserting facts or writing memory.",
+            dependencies=("cognition.input_understanding", "core.event_bus"),
+        ),
     )
 
     def __init__(self, data_dir: Path, embedding_model: str | None = None) -> None:
@@ -294,6 +300,7 @@ class NeuroCore:
         )
         self.persona.apply(self.conversation_llm)
         self.input_understanding = InputUnderstandingService()
+        self.appraisal = AppraisalService()
         self.memory_candidate_query = MemoryCandidateQueryService(self.store)
         self.memory_intake = MemoryIntakeService(self.memory, self, self.memory_candidate_query)
         self.conversation = ConversationService(self.conversation_llm, self)
