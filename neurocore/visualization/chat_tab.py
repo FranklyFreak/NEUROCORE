@@ -41,19 +41,38 @@ class _ChatWorker(QRunnable):
                 if proposal is not None and proposal.action_type in self.runtime.agent.READ_ONLY_ACTIONS:
                     executed_action = proposal.action_type
                     tool_result = self.runtime.agent.execute_read_only(proposal.proposal_id)
-                    if (
-                        executed_action == "file.read"
-                        and isinstance(tool_result, dict)
-                        and tool_result.get("is_binary")
-                    ):
-                        tool_result = {
-                            "path": tool_result.get("path"),
-                            "size_bytes": tool_result.get("size_bytes"),
-                            "encoding": "base64",
-                            "is_binary": True,
-                            "bytes_read": True,
-                            "note": "Binary bytes were read successfully. Raw base64 is intentionally not inserted into the conversational prompt.",
-                        }
+                    if executed_action == "file.read" and isinstance(tool_result, dict):
+                        if tool_result.get("is_binary"):
+                            tool_result = {
+                                "path": tool_result.get("path"),
+                                "size_bytes": tool_result.get("size_bytes"),
+                                "offset_bytes": tool_result.get("offset_bytes"),
+                                "next_offset_bytes": tool_result.get("next_offset_bytes"),
+                                "eof": tool_result.get("eof"),
+                                "truncated": tool_result.get("truncated"),
+                                "encoding": "base64",
+                                "is_binary": True,
+                                "bytes_read": True,
+                                "note": "Binary bytes were read successfully. Raw base64 is intentionally not inserted into the conversational prompt.",
+                            }
+                        else:
+                            text_chunk = str(tool_result.get("content_text", ""))
+                            included_text = text_chunk[:1200]
+                            included_bytes = len(included_text.encode("utf-8"))
+                            next_offset = int(tool_result.get("offset_bytes", 0)) + included_bytes
+                            total_size = int(tool_result.get("size_bytes", 0))
+                            tool_result = {
+                                "path": tool_result.get("path"),
+                                "size_bytes": total_size,
+                                "offset_bytes": tool_result.get("offset_bytes"),
+                                "next_offset_bytes": next_offset,
+                                "eof": next_offset >= total_size,
+                                "truncated": next_offset < total_size,
+                                "encoding": "utf-8",
+                                "is_binary": False,
+                                "content_text": included_text,
+                                "content_text_truncated": len(text_chunk) > len(included_text),
+                            }
                     proposal = None
             except Exception as exc:
                 proposal_error = f"{type(exc).__name__}: {exc}"
