@@ -154,7 +154,7 @@ class NeuroCore:
         ComponentDescriptor(
             component_id="cognition.memory_intake", name="Dialogue Memory Intake", area="Dialogue Cognition",
             component_type="service", description="Creates provenance-backed memory review proposals from explicit dialogue claims; never promotes them automatically.",
-            dependencies=("cognition.input_understanding", "memory.memory_service", "core.event_bus"),
+            dependencies=("cognition.input_understanding", "memory.memory_service", "llm.agent_proposal_service", "core.event_bus"),
         ),
         ComponentDescriptor(
             component_id="agent.controller", name="Agent Controller", area="Agent Interaction",
