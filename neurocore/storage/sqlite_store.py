@@ -1076,8 +1076,10 @@ class SQLiteStore:
         """Atomically record a review decision and, only on acceptance, create memory."""
         from datetime import datetime, timezone
 
-        if decision not in {"accepted", "rejected", "deferred"}:
+        if not isinstance(decision, str) or decision not in {"accepted", "rejected", "deferred"}:
             raise ValueError("Unsupported dialogue memory review decision")
+        if not isinstance(actor, str):
+            raise ValueError("Review actor must be a string")
         actor = actor.strip()
         if not actor:
             raise ValueError("Review actor is required")
