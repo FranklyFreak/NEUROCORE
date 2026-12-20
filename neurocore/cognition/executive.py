@@ -10,7 +10,7 @@ import json
 from dataclasses import asdict, is_dataclass
 from datetime import datetime, timezone
 from typing import Any
-from uuid import uuid4
+from uuid import uuid4, uuid5, NAMESPACE_URL
 
 
 class PlanPolicyError(RuntimeError):
@@ -170,8 +170,12 @@ class ExecutionPlanService:
             raise ValueError("A plan must contain between 1 and 10 steps")
         if not created_by.strip():
             raise ValueError("Plan creator is required")
-        plan_id = str(uuid4())
-        step_ids = [str(uuid4()) for _ in steps]
+        request_key = idempotency_key or str(uuid4())
+        plan_id = str(uuid5(NAMESPACE_URL, f"neurocore-plan:{request_key}"))
+        step_ids = [
+            str(uuid5(NAMESPACE_URL, f"neurocore-plan:{request_key}:step:{index}"))
+            for index in range(len(steps))
+        ]
         prepared: list[dict[str, Any]] = []
         for index, raw in enumerate(steps):
             if not isinstance(raw, dict):
@@ -210,8 +214,8 @@ class ExecutionPlanService:
                 "expected_effect": proposal.expected_effect,
                 "risk": proposal.risk,
                 "dependencies": [step_ids[item] for item in dependencies],
-                "idempotency_key": str(uuid4()),
-                "operation_id": str(uuid4()),
+                "idempotency_key": str(uuid5(NAMESPACE_URL, f"neurocore-plan:{request_key}:idempotency:{index}")),
+                "operation_id": str(uuid5(NAMESPACE_URL, f"neurocore-plan:{request_key}:operation:{index}")),
                 "compensation_for_step_id": step_ids[compensation_index]
                     if compensation_index is not None else None,
             })
@@ -222,7 +226,7 @@ class ExecutionPlanService:
                 "rationale": rationale[:2000],
                 "expected_outcome": expected_outcome[:2000],
                 "created_at": created_at, "created_by": created_by,
-                "idempotency_key": idempotency_key or str(uuid4()),
+                "idempotency_key": request_key,
             },
             prepared,
         )
