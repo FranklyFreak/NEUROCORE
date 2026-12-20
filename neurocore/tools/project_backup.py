@@ -149,8 +149,10 @@ class ProjectBackupService:
 
     def backup_project(self, name: str) -> dict[str, Any]:
         root = self._projects.get(name)
-        if root is None or not root.is_dir():
+        if root is None or root.is_symlink() or not root.is_dir():
             raise ProjectBackupError("Project is not registered or its directory is unavailable")
+        if root.resolve() != root:
+            raise ProjectBackupError("Registered project root changed through a symbolic link")
         files = self._collect_files(root)
         entries: list[dict[str, Any]] = []
         skipped_files: list[dict[str, str]] = []
