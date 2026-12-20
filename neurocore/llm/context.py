@@ -89,6 +89,8 @@ class CognitiveContextBuilder:
             "pending_dialogue_memory_candidates": [
                 {
                     "candidate_id": item["candidate_id"],
+                    "message_id": item["message_id"],
+                    "source": item["source"],
                     "memory_type": item["memory_type"],
                     "content": self._clip(item["content"])[:600],
                     "status": item["status"],
@@ -100,6 +102,9 @@ class CognitiveContextBuilder:
                         "polarity": item["structured_claim"].get("polarity"),
                         "temporal_marker": item["structured_claim"].get("temporal_marker"),
                         "confidence": item["structured_claim"].get("confidence"),
+                        "reported_at": item["structured_claim"].get("reported_at"),
+                        "extraction_method": item["structured_claim"].get("extraction_method"),
+                        "supersedes_memory_ids": list(item["structured_claim"].get("supersedes_memory_ids", []))[:10],
                     },
                     "duplicate_memory_ids": list(item["duplicate_memory_ids"][:10]),
                     "possible_conflict_memory_ids": list(item["possible_conflict_memory_ids"][:10]),
