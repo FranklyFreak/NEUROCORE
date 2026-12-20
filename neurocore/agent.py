@@ -46,7 +46,7 @@ class AgentController:
         "concept.create", "concept.add_alias", "concept.link_memory", "concept.relate",
         "attention.recompute",
         "consolidation.extract_candidates", "consolidation.analyze_candidates",
-        "consolidation.review_candidate",
+        "consolidation.review_candidate", "memory_intake.review_candidate",
     }
     ALWAYS_CONFIRM_ACTIONS = {
         "goal.update", "goal.transition",
@@ -57,7 +57,7 @@ class AgentController:
         "memory.update", "memory.archive", "memory.associate", "memory.reclassify_association",
         "concept.add_alias", "concept.link_memory", "concept.relate",
         "consolidation.extract_candidates", "consolidation.analyze_candidates",
-        "consolidation.review_candidate",
+        "consolidation.review_candidate", "memory_intake.review_candidate",
     }
     ACTION_GUIDE = {
         "goal.create": {"title": "string", "description": "string?", "desired_outcome": "string?", "parent_goal_id": "UUID?"},
@@ -91,6 +91,7 @@ class AgentController:
         "consolidation.extract_candidates": {},
         "consolidation.analyze_candidates": {},
         "consolidation.review_candidate": {"candidate_id": "UUID", "decision": "accepted|rejected|deferred"},
+        "memory_intake.review_candidate": {"candidate_id": "UUID", "decision": "accepted|rejected|deferred"},
     }
     ACTION_LABELS = {
         "goal.create": "Создавать цели",
@@ -124,6 +125,7 @@ class AgentController:
         "consolidation.extract_candidates": "Извлекать кандидатов в знания",
         "consolidation.analyze_candidates": "Анализировать кандидатов в знания",
         "consolidation.review_candidate": "Принимать решения по кандидатам",
+        "memory_intake.review_candidate": "Подтверждать или отклонять предложения воспоминаний из диалога",
     }
 
     def __init__(self, runtime, llm_service: LLMService, *, max_proposal_chars: int = 12000):
@@ -351,6 +353,7 @@ class AgentController:
             "consolidation.extract_candidates": (set(), set()),
             "consolidation.analyze_candidates": (set(), set()),
             "consolidation.review_candidate": ({"candidate_id", "decision"}, {"candidate_id", "decision"}),
+            "memory_intake.review_candidate": ({"candidate_id", "decision"}, {"candidate_id", "decision"}),
         }
         if action_type == "none":
             if args:
@@ -434,6 +437,9 @@ class AgentController:
         if action_type == "consolidation.review_candidate":
             if args["decision"] not in self.runtime.consolidation.STATUSES - {"pending"}:
                 raise AgentPolicyError("Unsupported candidate review decision")
+        if action_type == "memory_intake.review_candidate":
+            if args["decision"] not in {"accepted", "rejected", "deferred"}:
+                raise AgentPolicyError("Unsupported dialogue memory review decision")
 
     def execute(self, proposal_id: str, *, approved: bool) -> object:
         with self._lock:
@@ -616,18 +622,22 @@ class AgentController:
                 result = self.runtime.consolidation.analyze_candidates()
             elif proposal.action_type == "consolidation.review_candidate":
                 result = self.runtime.consolidation.review(args["candidate_id"], args["decision"])
+            elif proposal.action_type == "memory_intake.review_candidate":
+                result = self.runtime.memory_intake.review(
+                    args["candidate_id"], args["decision"], actor="user:desktop_interface",
+                )
             else:
                 raise AgentPolicyError("Action type is not implemented")
             result_id = next((
                 getattr(result, field) for field in
-                ("goal_id", "task_id", "item_id", "memory_id", "concept_id", "context_id",
+                ("goal_id", "task_id", "item_id", "memory_id", "promoted_memory_id", "concept_id", "context_id",
                  "decision_id", "link_id", "relation_id", "candidate_id", "route_id", "interruption_id")
                 if getattr(result, field, None) is not None
             ), None)
             if result_id is None and isinstance(result, dict):
                 result_id = next((
                     result.get(field) for field in
-                    ("goal_id", "task_id", "item_id", "memory_id", "concept_id", "context_id",
+                    ("goal_id", "task_id", "item_id", "memory_id", "promoted_memory_id", "concept_id", "context_id",
                      "decision_id", "link_id", "relation_id", "candidate_id", "route_id", "interruption_id")
                     if result.get(field) is not None
                 ), None)
