@@ -12,7 +12,7 @@ from neurocore.core.events import SystemEvent
 
 
 class SQLiteStore:
-    SCHEMA_VERSION = 16
+    SCHEMA_VERSION = 17
 
     def __init__(self, database_path: Path) -> None:
         self.database_path = Path(database_path)
@@ -311,6 +311,7 @@ class SQLiteStore:
             14: self._migrate_13_to_14,
             15: self._migrate_14_to_15,
             16: self._migrate_15_to_16,
+            17: self._migrate_16_to_17,
         }
         row = self._connection.execute(
             "SELECT value FROM metadata WHERE key='schema_version'"
@@ -1011,6 +1012,110 @@ class SQLiteStore:
             (datetime.now(timezone.utc).isoformat(),
              "Persist provenance-backed dialogue memory candidates and review lifecycle"),
         )
+
+    def _migrate_16_to_17(self) -> None:
+        """Persist conversation messages independently from cognitive memories."""
+        from datetime import datetime, timezone
+
+        self._connection.execute(
+            """CREATE TABLE conversation_messages (
+                message_id TEXT PRIMARY KEY,
+                role TEXT NOT NULL CHECK(role IN ('user','assistant')),
+                content TEXT NOT NULL CHECK(length(content) <= 20000),
+                created_at TEXT NOT NULL,
+                metadata_json TEXT NOT NULL DEFAULT '{}'
+            )"""
+        )
+        self._connection.execute(
+            "CREATE INDEX idx_conversation_messages_created "
+            "ON conversation_messages(created_at,message_id)"
+        )
+        self._connection.execute(
+            "INSERT INTO schema_migrations(version, applied_at, description) VALUES(17, ?, ?)",
+            (datetime.now(timezone.utc).isoformat(),
+             "Persist bounded conversation history separately from cognitive memory"),
+        )
+
+    def append_conversation_messages(
+        self, messages: list[dict[str, Any]], retention_limit: int = 20000,
+    ) -> None:
+        if not isinstance(retention_limit, int) or not 2 <= retention_limit <= 100000:
+            raise ValueError("retention_limit must be between 2 and 100000")
+        if not messages or len(messages) > 2:
+            raise ValueError("A conversation append must contain one complete turn")
+        normalized = []
+        for message in messages:
+            message_id = message.get("message_id")
+            role = message.get("role")
+            content = message.get("content")
+            created_at = message.get("created_at")
+            metadata = message.get("metadata", {})
+            if not isinstance(message_id, str) or not message_id.strip():
+                raise ValueError("message_id is required")
+            if role not in {"user", "assistant"}:
+                raise ValueError("Unsupported conversation role")
+            if not isinstance(content, str) or len(content) > 20000:
+                raise ValueError("Conversation content is invalid or too long")
+            if not isinstance(created_at, str) or not created_at.strip():
+                raise ValueError("created_at is required")
+            if not isinstance(metadata, dict):
+                raise ValueError("Conversation metadata must be an object")
+            normalized.append((
+                message_id, role, content, created_at,
+                json.dumps(metadata, ensure_ascii=False, sort_keys=True),
+            ))
+        with self._lock:
+            self._connection.execute("BEGIN IMMEDIATE")
+            try:
+                self._connection.executemany(
+                    """INSERT INTO conversation_messages(
+                        message_id,role,content,created_at,metadata_json
+                    ) VALUES(?,?,?,?,?)""",
+                    normalized,
+                )
+                self._connection.execute(
+                    """DELETE FROM conversation_messages
+                       WHERE message_id IN (
+                           SELECT message_id FROM conversation_messages
+                           ORDER BY created_at DESC,message_id DESC
+                           LIMIT -1 OFFSET ?
+                       )""",
+                    (retention_limit,),
+                )
+                self._connection.commit()
+            except Exception:
+                self._connection.rollback()
+                raise
+
+    def list_conversation_messages(self, limit: int = 40) -> list[dict[str, Any]]:
+        if not isinstance(limit, int) or not 1 <= limit <= 100000:
+            raise ValueError("limit must be between 1 and 100000")
+        with self._lock:
+            rows = self._connection.execute(
+                """SELECT * FROM (
+                       SELECT * FROM conversation_messages
+                       ORDER BY created_at DESC,message_id DESC LIMIT ?
+                   ) ORDER BY created_at,message_id""",
+                (limit,),
+            ).fetchall()
+        return [
+            {**dict(row), "metadata": json.loads(row["metadata_json"])}
+            for row in rows
+        ]
+
+    def clear_conversation_messages(self) -> int:
+        with self._lock:
+            self._connection.execute("BEGIN IMMEDIATE")
+            try:
+                count = self._connection.execute(
+                    "SELECT COUNT(*) FROM conversation_messages"
+                ).fetchone()[0]
+                self._connection.execute("DELETE FROM conversation_messages")
+                self._connection.commit()
+                return int(count)
+            except Exception:
+                self._connection.rollback()
+                raise
 
     def create_dialogue_memory_candidate(
         self, candidate_id: str, message_id: str, memory_type: str, content: str,
