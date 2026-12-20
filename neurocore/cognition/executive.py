@@ -298,7 +298,7 @@ class ExecutionPlanService:
                 raise PlanPolicyError("Chronicle plan exceeds the configured response size")
             payload_text = response.text.strip()
             if payload_text.startswith("```"):
-                payload_text = payload_text.split("\\n", 1)[-1]
+                payload_text = payload_text.split("\n", 1)[-1]
                 if payload_text.endswith("```"):
                     payload_text = payload_text[:-3].strip()
             raw = json.loads(payload_text)
