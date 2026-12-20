@@ -281,6 +281,37 @@ class AgentControllerTests(unittest.TestCase):
         listed = self.runtime.agent.execute(list_action.proposal_id, approved=True)
         self.assertEqual([item["path"] for item in listed], ["project/README.md"])
 
+    def test_project_backup_action_requires_confirmation_and_verifies_archive(self):
+        project = Path(self.temp_dir.name) / "backup-project"
+        project.mkdir()
+        (project / "README.md").write_text("# Backup", encoding="utf-8")
+        self.runtime.project_backups.register_project("demo", project)
+        self.set_payload(proposal("backup.create", {"project": "demo"}))
+        action = self.runtime.agent.propose("Создай резервную копию проекта demo")
+        self.assertIn("backup.create", self.runtime.agent.ALWAYS_CONFIRM_ACTIONS)
+        with self.assertRaises(AgentPolicyError):
+            self.runtime.agent.execute(action.proposal_id, approved=False)
+        result = self.runtime.agent.execute(action.proposal_id, approved=True)
+        self.assertEqual(result["verification"], "verified")
+        self.assertEqual(
+            self.runtime.project_backups.verify_backup(result["backup_name"])["status"],
+            "verified",
+        )
+
+    def test_agent_can_list_and_verify_project_backups_read_only(self):
+        project = Path(self.temp_dir.name) / "listed-project"
+        project.mkdir()
+        self.runtime.project_backups.register_project("listed", project)
+        backup = self.runtime.project_backups.backup_project("listed")
+        self.set_payload(proposal("backup.list", {"project": "listed"}))
+        listing = self.runtime.agent.propose("Покажи резервные копии")
+        result = self.runtime.agent.execute(listing.proposal_id, approved=True)
+        self.assertEqual(result[0]["backup_name"], backup["backup_name"])
+        self.set_payload(proposal("backup.verify", {"backup_name": backup["backup_name"]}))
+        verify = self.runtime.agent.propose("Проверь резервную копию")
+        checked = self.runtime.agent.execute(verify.proposal_id, approved=True)
+        self.assertEqual(checked["status"], "verified")
+
     def test_workspace_agent_action_cannot_escape_configured_root(self):
         self.set_payload(proposal("workspace.read", {"path": "../outside.txt"}))
         action = self.runtime.agent.propose("Прочитай файл за пределами рабочей зоны")
