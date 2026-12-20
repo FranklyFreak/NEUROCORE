@@ -28,7 +28,7 @@ class ProjectBackupService:
     })
     BLOCKED_NAMES = frozenset({
         ".env", ".env.local", ".env.production", "credentials.json",
-        "secrets.json", "id_rsa", "id_ed25519",
+        "secrets.json", "id_rsa", "id_ed25519", "neurocore_backup_manifest.json",
     })
     BLOCKED_SUFFIXES = frozenset({".pem", ".key", ".p12", ".pfx", ".crt"})
 
@@ -85,6 +85,8 @@ class ProjectBackupService:
             raise ProjectBackupError("Registered project root must be an existing directory")
         if resolved == Path(resolved.anchor):
             raise ProjectBackupError("A filesystem root cannot be registered as a project")
+        if resolved == self.data_dir or self._is_relative_to(resolved, self.backup_dir):
+            raise ProjectBackupError("The NEUROCORE data or backup directory cannot be registered as a project")
         if name in self._projects and not replace:
             raise ProjectBackupError("Project name already exists; explicit replacement is required")
         self._projects[name] = resolved
@@ -151,6 +153,7 @@ class ProjectBackupService:
             raise ProjectBackupError("Project is not registered or its directory is unavailable")
         files = self._collect_files(root)
         entries: list[dict[str, Any]] = []
+        skipped_files: list[dict[str, str]] = []
         total_size = 0
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         backup_name = f"{name}-{stamp}-{uuid4().hex[:8]}.zip"
@@ -164,6 +167,10 @@ class ProjectBackupService:
                 for path in files:
                     size = path.stat().st_size
                     if size > self.MAX_FILE_BYTES:
+                        skipped_files.append({
+                            "path": path.relative_to(root).as_posix(),
+                            "reason": "file_exceeds_per_file_limit",
+                        })
                         continue
                     total_size += size
                     if total_size > self.MAX_TOTAL_BYTES:
@@ -186,6 +193,7 @@ class ProjectBackupService:
                     "file_count": len(entries),
                     "total_size_bytes": total_size,
                     "files": entries,
+                    "skipped_files": skipped_files,
                 }
                 archive.writestr(
                     f"{name}/NEUROCORE_BACKUP_MANIFEST.json",
@@ -210,6 +218,7 @@ class ProjectBackupService:
             "backup_path": str(final_path),
             "file_count": len(entries),
             "total_size_bytes": total_size,
+            "skipped_files": skipped_files,
             "sha256": self._sha256_file(final_path),
             "verification": "verified",
         }
@@ -253,7 +262,11 @@ class ProjectBackupService:
             return {"status": "failed", "reason": f"{type(exc).__name__}: {str(exc)[:500]}"}
 
     def verify_backup(self, backup_name: str) -> dict[str, Any]:
-        if not isinstance(backup_name, str) or Path(backup_name).name != backup_name:
+        if (
+            not isinstance(backup_name, str)
+            or Path(backup_name).name != backup_name
+            or "/" in backup_name or "\\" in backup_name
+        ):
             raise ProjectBackupError("A backup file name, not a path, is required")
         path = (self.backup_dir / backup_name).resolve()
         if not self._is_relative_to(path, self.backup_dir) or not path.is_file() or path.suffix != ".zip":
