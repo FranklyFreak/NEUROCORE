@@ -32,6 +32,8 @@ from neurocore.cognition.autonomy import AutonomyScheduler
 from neurocore.cognition.heartbeat import HeartbeatService
 from neurocore.cognition.persona import PersonaProfileService
 from neurocore.cognition.appraisal import AppraisalService
+from neurocore.tools.json_parser import JSONParser
+from neurocore.tools.system_info import SystemInfoService
 
 
 class NeuroCore:
@@ -216,6 +218,14 @@ class NeuroCore:
             component_type="service", description="Produces explainable heuristic salience and emotion-language labels without asserting facts or writing memory.",
             dependencies=("cognition.input_understanding", "core.event_bus"),
         ),
+        ComponentDescriptor(
+            component_id="tools.system_info", name="System Info", area="Agent Capabilities",
+            component_type="service", description="Exposes read-only OS, CPU, memory and disk capacity diagnostics without hostnames, usernames, environment variables or network addresses.",
+        ),
+        ComponentDescriptor(
+            component_id="tools.json_parser", name="JSON Parser", area="Agent Capabilities",
+            component_type="service", description="Parses bounded JSON data without evaluating or executing its contents.",
+        ),
     )
 
     def __init__(self, data_dir: Path, embedding_model: str | None = None) -> None:
@@ -226,6 +236,8 @@ class NeuroCore:
         self.registry = ComponentRegistry()
         self.store = SQLiteStore(self.data_dir / "neurocore.sqlite3")
         self.persona = PersonaProfileService(self.data_dir, self)
+        self.system_info = SystemInfoService(self.data_dir)
+        self.json_parser = JSONParser()
         self.graph = GraphService(self.registry, self.store)
         self.memory = MemoryService(self.store, self.event_bus)
         self.memory_graph = MemoryGraphService(self.memory)
