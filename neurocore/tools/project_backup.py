@@ -276,6 +276,8 @@ class ProjectBackupService:
                     not isinstance(entries, list)
                     or len(entries) > self.MAX_FILES
                     or any(not isinstance(entry, dict) for entry in entries)
+                    or not isinstance(manifest.get("file_count"), int)
+                    or isinstance(manifest.get("file_count"), bool)
                     or manifest.get("file_count") != len(entries)
                 ):
                     return {"status": "failed", "reason": "Backup manifest has an invalid file list"}
