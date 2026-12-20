@@ -64,6 +64,15 @@ class InputUnderstandingService:
         "на прошлой неделе", "в следующий раз",
     )
     _NEGATION = re.compile(r"\b(не|нет|ни|никогда|без|нельзя|not|never|no|without)\b", re.I)
+    _CLAIM_PATTERNS = (
+        (re.compile(r"^меня зовут\s+(.+?)\s*[.!]*$", re.I), "user", "name", "semantic"),
+        (re.compile(r"^я живу в\s+(.+?)\s*[.!]*$", re.I), "user", "lives_in", "semantic"),
+        (re.compile(r"^я работаю в\s+(.+?)\s*[.!]*$", re.I), "user", "works_at", "semantic"),
+        (re.compile(r"^я работаю\s+(.+?)\s*[.!]*$", re.I), "user", "works_as", "semantic"),
+        (re.compile(r"^у меня есть\s+(.+?)\s*[.!]*$", re.I), "user", "has", "semantic"),
+        (re.compile(r"^(?:вчера|позавчера|сегодня|недавно)\s+мы\s+(.+?)\s*[.!]*$", re.I), "we", "did", "episodic"),
+        (re.compile(r"^я создал(?:а)?\s+(.+?)\s*[.!]*$", re.I), "user", "created", "episodic"),
+    )
 
     @staticmethod
     def _matches(text: str, patterns: tuple[str, ...]) -> bool:
