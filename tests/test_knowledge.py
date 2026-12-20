@@ -315,7 +315,7 @@ class KnowledgeTests(unittest.TestCase):
             ).fetchone())
         self.assertEqual(self.runtime.store._connection.execute(
             "SELECT value FROM metadata WHERE key='schema_version'"
-        ).fetchone()[0], "15")
+        ).fetchone()[0], "16")
 
     def test_v3_database_upgrade_preserves_memories_and_associations(self) -> None:
         first = self.runtime.memory.create("episodic", "Создал запись", "test:user")
@@ -335,7 +335,7 @@ class KnowledgeTests(unittest.TestCase):
         self.assertEqual(len(self.runtime.memory.links(first.memory_id)), 1)
         self.assertEqual(self.runtime.store._connection.execute(
             "SELECT value FROM metadata WHERE key='schema_version'"
-        ).fetchone()[0], "15")
+        ).fetchone()[0], "16")
         self.assertIsNotNone(self.runtime.store._connection.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='memory_embeddings'"
         ).fetchone())
