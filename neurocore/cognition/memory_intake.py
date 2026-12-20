@@ -97,6 +97,10 @@ class MemoryIntakeService:
             raise ValueError("Source text must contain 1..8000 characters")
         if not self.runtime.chronicle_connected:
             raise RuntimeError("Chronicle must be connected before semantic extraction")
+        if self.runtime.cognitive_cycle.snapshot()["state"] != "stopped":
+            raise RuntimeError("Stop the cognitive cycle before semantic extraction")
+        if self.runtime.agent.is_busy:
+            raise RuntimeError("Finish or cancel the agent proposal before semantic extraction")
         request_id = str(uuid4())
         cancel_event = Event()
         with self._lock:
@@ -157,6 +161,8 @@ class MemoryIntakeService:
                     continue
                 quote = " ".join(raw["evidence_quote"].split())
                 if quote not in source_text:
+                    continue
+                if " ".join(raw["object"].split()).casefold() not in quote.casefold():
                     continue
                 if raw["claim_type"] not in {"semantic", "episodic"}:
                     continue
