@@ -15,6 +15,7 @@ class ContextSnapshot:
     goal: dict[str, Any] | None
     retrieved_memories: tuple[dict[str, Any], ...]
     associations: tuple[dict[str, Any], ...]
+    concept_evidence: tuple[dict[str, Any], ...]
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -26,6 +27,7 @@ class ContextSnapshot:
             "goal": self.goal,
             "retrieved_memories": list(self.retrieved_memories),
             "associations": list(self.associations),
+            "concept_evidence": list(self.concept_evidence),
         }
 
 
@@ -307,4 +309,5 @@ class CognitiveContextBuilder:
             goal=goal_data,
             retrieved_memories=tuple(retrieved),
             associations=tuple(associations),
+            concept_evidence=tuple(concept_evidence),
         )
