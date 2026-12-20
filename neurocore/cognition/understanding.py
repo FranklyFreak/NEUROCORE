@@ -12,6 +12,22 @@ from typing import Any
 
 
 @dataclass(frozen=True, slots=True)
+class ExtractedClaim:
+    subject: str
+    predicate: str
+    object: str
+    claim_type: str
+    polarity: str
+    temporal_marker: str | None
+    evidence_quote: str
+    confidence: float
+    extraction_method: str = "explicit_pattern"
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
 class MessageUnderstanding:
     message_id: str
     categories: tuple[str, ...]
@@ -20,6 +36,7 @@ class MessageUnderstanding:
     contains_negation: bool
     contains_question: bool
     confidence: float
+    claims: tuple[ExtractedClaim, ...] = ()
     policy: str = "heuristic_cues_not_verified_facts"
 
     def to_dict(self) -> dict[str, Any]:
@@ -77,6 +94,31 @@ class InputUnderstandingService:
             confidence = 0.72
         else:
             confidence = max(0.35, 0.72 - 0.08 * (len(categories) - 1))
+        claims: list[ExtractedClaim] = []
+        # Never turn questions, negated statements, hypotheses or quotations into
+        # candidate facts. The original utterance remains the authoritative evidence.
+        unsafe_for_claim = (
+            question or negation
+            or "hypothesis_or_opinion" in categories
+            or "quotation" in categories
+        )
+        if not unsafe_for_claim:
+            for pattern, subject, predicate, claim_type in self._CLAIM_PATTERNS:
+                match = pattern.match(normalized)
+                if match:
+                    value = match.group(1).strip(" .,!?:;")
+                    if value:
+                        temporal_marker = next(
+                            (marker for marker in temporal if normalized.casefold().startswith(marker)),
+                            None,
+                        )
+                        claims.append(ExtractedClaim(
+                            subject=subject, predicate=predicate, object=value,
+                            claim_type=claim_type, polarity="positive",
+                            temporal_marker=temporal_marker,
+                            evidence_quote=normalized, confidence=0.68,
+                        ))
+                    break
         return MessageUnderstanding(
             message_id=message_id,
             categories=categories or ("ambiguous_or_unclassified",),
@@ -85,4 +127,5 @@ class InputUnderstandingService:
             contains_negation=negation,
             contains_question=question,
             confidence=round(confidence, 2),
+            claims=tuple(claims),
         )
