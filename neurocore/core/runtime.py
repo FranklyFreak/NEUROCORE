@@ -24,6 +24,7 @@ from neurocore.llm.context import CognitiveContextBuilder
 from neurocore.llm.service import LLMService
 from neurocore.cognition.cycle import CognitiveCycleService
 from neurocore.conversation import ConversationService
+from neurocore.cognition.understanding import InputUnderstandingService
 from neurocore.agent import AgentController
 
 
@@ -144,6 +145,11 @@ class NeuroCore:
             dependencies=("llm.conversation_service", "core.event_bus"),
         ),
         ComponentDescriptor(
+            component_id="cognition.input_understanding", name="Input Understanding Service", area="Dialogue Cognition",
+            component_type="service", description="Extracts conservative linguistic cues and temporal markers from dialogue without asserting facts or writing memory.",
+            dependencies=("core.event_bus",),
+        ),
+        ComponentDescriptor(
             component_id="agent.controller", name="Agent Controller", area="Agent Interaction",
             component_type="service", description="Validates Chronicle action proposals and dispatches explicitly approved allowlisted actions through Runtime services.",
             dependencies=(
@@ -227,6 +233,7 @@ class NeuroCore:
                 "не утверждай, что действие выполнено, пока Runtime не вернул подтверждённый результат."
             ),
         )
+        self.input_understanding = InputUnderstandingService()
         self.conversation = ConversationService(self.conversation_llm, self)
         self.agent_llm = LLMService(
             self.chronicle_provider, self.cognitive_context,
