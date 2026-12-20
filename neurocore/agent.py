@@ -551,6 +551,7 @@ class AgentController:
             "consolidation.review_candidate": ({"candidate_id", "decision"}, {"candidate_id", "decision"}),
             "memory_intake.review_candidate": ({"candidate_id", "decision"}, {"candidate_id", "decision"}),
             "system.info": (set(), set()),
+            "system.time": (set(), set()),
             "json.parse": ({"text"}, {"text"}),
             "workspace.list": ({"path", "limit"}, set()),
             "workspace.read": ({"path"}, {"path"}),
