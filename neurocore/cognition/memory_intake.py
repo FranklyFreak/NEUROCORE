@@ -1,7 +1,7 @@
 """Conservative dialogue memory-intake proposals.
 
-Candidates are durable audit events, not accepted memories. This service never
-writes to the memory table; promotion requires a later explicit review action.
+Candidates are durable review records, not accepted memories. This service only
+promotes a candidate to memory through an explicit, audited review decision.
 """
 from __future__ import annotations
 
