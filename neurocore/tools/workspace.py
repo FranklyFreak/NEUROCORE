@@ -61,7 +61,7 @@ class WorkspaceService:
             self._config_path.parent.mkdir(parents=True, exist_ok=True)
             temporary = self._config_path.with_name(self._config_path.name + ".tmp")
             try:
-                temporary.write_text(str(candidate) + "\\n", encoding="utf-8")
+                temporary.write_text(str(candidate) + "\n", encoding="utf-8")
                 os.replace(temporary, self._config_path)
             except OSError as exc:
                 try:
