@@ -255,7 +255,11 @@ class FileSandboxService:
         try:
             decoded = data.decode("utf-8")
         except UnicodeDecodeError as exc:
-            if exc.reason == "unexpected end of data" and exc.end == len(data):
+            if (
+                exc.reason == "unexpected end of data"
+                and exc.end == len(data)
+                and offset_bytes + len(data) < size
+            ):
                 # Keep an incomplete UTF-8 code point for the next chunk.
                 decoded = data[:exc.start].decode("utf-8")
                 next_offset = offset_bytes + exc.start
