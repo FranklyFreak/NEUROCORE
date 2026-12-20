@@ -7,7 +7,7 @@ from PySide6.QtCore import QObject, QRunnable, QThreadPool, QTimer, Signal
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel,
     QLineEdit, QListWidget, QListWidgetItem, QPushButton, QPlainTextEdit,
-    QVBoxLayout, QWidget, QMessageBox,
+    QVBoxLayout, QWidget, QMessageBox, QFileDialog,
 )
 
 from neurocore.core.runtime import NeuroCore
@@ -141,6 +141,19 @@ class CognitiveCycleTab(QWidget):
         persona_layout.addWidget(self.persona_status)
         root.addWidget(persona_group)
 
+        workspace_group = QGroupBox("Рабочая зона Хроники")
+        workspace_layout = QVBoxLayout(workspace_group)
+        self.workspace_root_label = QLabel(f"Текущая папка: {self.runtime.workspace.root}")
+        self.workspace_root_label.setWordWrap(True)
+        workspace_layout.addWidget(self.workspace_root_label)
+        self.workspace_select_button = QPushButton("Выбрать рабочую папку…")
+        workspace_layout.addWidget(self.workspace_select_button)
+        workspace_layout.addWidget(QLabel(
+            "Доступ ограничен выбранной папкой и текстовыми форматами из allowlist. "
+            "Секретные файлы, ссылки наружу, shell и исполнение кода недоступны."
+        ))
+        root.addWidget(workspace_group)
+
         output_group = QGroupBox("Последнее наблюдение модели")
         output_layout = QVBoxLayout(output_group)
         self.ttft_label = QLabel("TTFT: ещё не измерялось")
@@ -172,6 +185,35 @@ class CognitiveCycleTab(QWidget):
         self.heartbeat_disable_button.clicked.connect(self.disable_heartbeat)
         self.persona_save_button.clicked.connect(self.save_persona)
         self.persona_reload_button.clicked.connect(self.reload_persona)
+        self.workspace_select_button.clicked.connect(self.select_workspace_root)
+
+    def select_workspace_root(self) -> None:
+        if self.runtime.autonomy_scheduler.is_active or self.runtime.agent.is_busy:
+            self.persona_status.setText("Сначала останови текущую автономную или агентную операцию.")
+            return
+        selected = QFileDialog.getExistingDirectory(
+            self, "Выбрать ограниченную рабочую папку", str(self.runtime.workspace.root),
+        )
+        if not selected:
+            return
+        answer = QMessageBox.question(
+            self,
+            "Подтвердить рабочую папку",
+            "Хроника получит доступ только к разрешённым текстовым файлам внутри этой папки. "
+            "Произвольное выполнение кода и доступ за пределы папки не предоставляются.\n\n"
+            f"{selected}\n\nПродолжить?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            root = self.runtime.workspace.configure_root(selected)
+            self.workspace_root_label.setText(f"Текущая папка: {root}")
+            self.persona_status.setText("Рабочая папка сохранена.")
+        except Exception as exc:
+            self.persona_status.setText(f"Не удалось изменить рабочую папку: {type(exc).__name__}: {exc}")
+        self.refresh()
 
     def save_persona(self) -> None:
         try:
