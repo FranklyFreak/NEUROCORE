@@ -1,7 +1,7 @@
 """Embedded streaming chat UI for the local Chronicle model."""
 from __future__ import annotations
 
-from PySide6.QtCore import QObject, QRunnable, QThreadPool, QTimer, Signal
+from PySide6.QtCore import QObject, QRunnable, QThreadPool, QTimer, Signal, Qt
 from PySide6.QtWidgets import (
     QCheckBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QMessageBox, QPlainTextEdit, QPushButton,
     QVBoxLayout, QWidget, QScrollArea, QInputDialog,
@@ -229,7 +229,9 @@ class ChronicleChatTab(QWidget):
         self.input.setPlaceholderText("Сообщение Хронике…")
         self.input.setMaximumHeight(110)
         root.addWidget(self.input)
-        controls = QHBoxLayout()
+        controls_widget = QWidget()
+        controls = QHBoxLayout(controls_widget)
+        controls.setContentsMargins(2, 2, 2, 2)
         self.send_button = QPushButton("Отправить")
         self.propose_button = QPushButton("Предложить действие")
         self.autonomous_button = QPushButton("Самостоятельный ход")
@@ -259,7 +261,13 @@ class ChronicleChatTab(QWidget):
         controls.addWidget(self.cancel_button)
         controls.addStretch(1)
         controls.addWidget(self.clear_button)
-        root.addLayout(controls)
+        controls_scroll = QScrollArea()
+        controls_scroll.setWidgetResizable(True)
+        controls_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        controls_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        controls_scroll.setMaximumHeight(58)
+        controls_scroll.setWidget(controls_widget)
+        root.addWidget(controls_scroll)
         self.send_button.clicked.connect(self.send_message)
         self.propose_button.clicked.connect(self.propose_action)
         self.autonomous_button.clicked.connect(self.autonomous_step)
