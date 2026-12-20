@@ -41,6 +41,21 @@ class WorkspaceServiceTests(unittest.TestCase):
         with self.assertRaises(WorkspaceError):
             self.workspace.write_text("large.txt", "x" * (self.workspace.MAX_TEXT_BYTES + 1))
 
+    def test_user_selected_workspace_root_persists_across_service_restart(self):
+        config = Path(self.temp.name) / "workspace_root.txt"
+        selected = Path(self.temp.name) / "selected-project"
+        selected.mkdir()
+        service = WorkspaceService(self.root, config_path=config)
+        self.assertEqual(service.configure_root(selected), selected.resolve())
+        service.write_text("README.md", "selected root")
+        restored = WorkspaceService(self.root, config_path=config)
+        self.assertEqual(restored.root, selected.resolve())
+        self.assertEqual(restored.read_text("README.md"), "selected root")
+
+    def test_filesystem_root_cannot_be_selected_as_workspace(self):
+        with self.assertRaises(WorkspaceError):
+            self.workspace.configure_root(Path(self.root.anchor))
+
     def test_rejects_symlink_escape_when_supported(self):
         outside = Path(self.temp.name) / "outside.txt"
         outside.write_text("private", encoding="utf-8")
