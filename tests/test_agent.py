@@ -294,6 +294,14 @@ class AgentControllerTests(unittest.TestCase):
         self.assertIn("file.write", actions)
         self.assertTrue(any(item["component_id"] == "tools.file_sandbox" for item in catalog))
 
+    def test_read_only_permissions_are_automatic_and_not_configurable(self):
+        policy = self.runtime.agent.permission_policy("system.time")
+        self.assertEqual(policy["mode"], "read_only")
+        self.assertTrue(policy["enabled"])
+        self.assertFalse(self.runtime.agent.requires_confirmation("system.time"))
+        with self.assertRaises(AgentPolicyError):
+            self.runtime.agent.set_auto_allowed("system.time", False)
+
     def test_system_time_is_a_real_read_only_action(self):
         self.set_payload(proposal("system.time", {}))
         action = self.runtime.agent.propose("Который сейчас час?")
