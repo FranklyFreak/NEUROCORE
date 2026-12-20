@@ -327,7 +327,7 @@ class KnowledgeTests(unittest.TestCase):
         self.runtime.close()
         db_path = data_dir / "neurocore.sqlite3"
         connection = sqlite3.connect(db_path)
-        for table in ("memory_embeddings", "concept_relations", "memory_concepts", "concept_aliases", "concepts", "dialogue_memory_candidates"):
+        for table in ("memory_embeddings", "concept_relations", "memory_concepts", "concept_aliases", "concepts", "conversation_messages", "dialogue_memory_candidates"):
             connection.execute(f"DROP TABLE IF EXISTS {table}")
         _downgrade_memory_associations_to_pre_b0(connection)
         connection.execute("UPDATE metadata SET value='3' WHERE key='schema_version'")
