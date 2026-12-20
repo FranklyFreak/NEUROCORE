@@ -275,7 +275,7 @@ class MigrationTests(unittest.TestCase):
                     store._connection.execute(
                         "SELECT value FROM metadata WHERE key='schema_version'"
                     ).fetchone()[0],
-                    "17",
+                    "18",
                 )
                 self.assertEqual(store.get_memory(memory_id).content, "Сохраняемая запись")
                 self.assertEqual(store.get_working_context(context_id)["name"], "Старый контекст")
@@ -333,7 +333,7 @@ class MigrationTests(unittest.TestCase):
             reopened = SQLiteStore(path)
             reopened.close()
             self.assertEqual(
-                len(list(data_dir.glob("neurocore.sqlite3.pre-migration-*.bak"))), 8
+                len(list(data_dir.glob("neurocore.sqlite3.pre-migration-*.bak"))), 9
             )
 
     def test_failed_migration_rolls_back_schema_and_version(self):
