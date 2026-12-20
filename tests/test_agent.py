@@ -303,7 +303,8 @@ class AgentControllerTests(unittest.TestCase):
 
     def test_file_sandbox_write_requires_confirmation_and_read_is_read_only(self):
         self.runtime.file_sandbox = FileSandboxService(Path(self.temp_dir.name) / "sandbox")
-        encoded = __import__("base64").b64encode(b"Chronicle file").decode("ascii")
+        payload = b"\\x00\\xffChronicle file"
+        encoded = __import__("base64").b64encode(payload).decode("ascii")
         self.set_payload(proposal("file.write", {
             "path": "notes/chronicle.bin",
             "content_base64": encoded,
@@ -313,14 +314,14 @@ class AgentControllerTests(unittest.TestCase):
         with self.assertRaises(AgentPolicyError):
             self.runtime.agent.execute(action.proposal_id, approved=False)
         written = self.runtime.agent.execute(action.proposal_id, approved=True)
-        self.assertEqual(written["size_bytes"], len(b"Chronicle file"))
+        self.assertEqual(written["size_bytes"], len(payload))
 
         self.set_payload(proposal("file.read", {"path": "notes/chronicle.bin"}))
         read_action = self.runtime.agent.propose("Прочитай файл из песочницы")
         read_result = self.runtime.agent.execute_read_only(read_action.proposal_id)
         self.assertEqual(
             __import__("base64").b64decode(read_result["content_base64"]),
-            b"Chronicle file",
+            payload,
         )
 
     def test_project_backup_action_requires_confirmation_and_verifies_archive(self):
