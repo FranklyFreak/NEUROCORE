@@ -48,6 +48,21 @@ class _ProposalWorker(QRunnable):
             self.signals.failed.emit(f"{type(exc).__name__}: {exc}")
 
 
+class _ClaimExtractionWorker(QRunnable):
+    def __init__(self, runtime: NeuroCore, source_text: str) -> None:
+        super().__init__()
+        self.runtime = runtime
+        self.source_text = source_text
+        self.signals = _ChatSignals()
+
+    def run(self) -> None:
+        try:
+            candidates = self.runtime.memory_intake.extract_with_chronicle(self.source_text)
+            self.signals.finished.emit(candidates)
+        except Exception as exc:
+            self.signals.failed.emit(f"{type(exc).__name__}: {exc}")
+
+
 class _PlanProposalWorker(QRunnable):
     def __init__(self, runtime: NeuroCore, intent: str) -> None:
         super().__init__()
@@ -158,6 +173,7 @@ class ChronicleChatTab(QWidget):
         self.propose_button = QPushButton("Предложить действие")
         self.autonomous_button = QPushButton("Самостоятельный ход")
         self.candidates_button = QPushButton("Кандидаты памяти")
+        self.extract_claims_button = QPushButton("Извлечь утверждения")
         self.plan_button = QPushButton("Предложить план")
         self.continue_plan_button = QPushButton("Продолжить план")
         self.cancel_plan_button = QPushButton("Отменить план")
@@ -168,6 +184,7 @@ class ChronicleChatTab(QWidget):
         controls.addWidget(self.propose_button)
         controls.addWidget(self.autonomous_button)
         controls.addWidget(self.candidates_button)
+        controls.addWidget(self.extract_claims_button)
         controls.addWidget(self.plan_button)
         controls.addWidget(self.continue_plan_button)
         controls.addWidget(self.cancel_plan_button)
@@ -180,6 +197,7 @@ class ChronicleChatTab(QWidget):
         self.propose_button.clicked.connect(self.propose_action)
         self.autonomous_button.clicked.connect(self.autonomous_step)
         self.candidates_button.clicked.connect(self.review_memory_candidates)
+        self.extract_claims_button.clicked.connect(self.extract_claims)
         self.plan_button.clicked.connect(self.propose_plan)
         self.continue_plan_button.clicked.connect(self.continue_plan)
         self.cancel_plan_button.clicked.connect(self.cancel_plan)
@@ -325,6 +343,44 @@ class ChronicleChatTab(QWidget):
         except Exception as exc:
             self.status.setText(f"Действие не выполнено: {type(exc).__name__}: {exc}")
         self._update_controls()
+
+    def extract_claims(self) -> None:
+        if self._busy:
+            return
+        source_text = self.input.toPlainText().strip()
+        if not source_text:
+            source_text = next(
+                (item.content for item in reversed(self.runtime.conversation.history()) if item.role == "user"),
+                "",
+            )
+        if not source_text:
+            self.status.setText("Введи сообщение или сначала отправь его Хронике.")
+            return
+        if not self.runtime.chronicle_connected:
+            self.status.setText("Сначала подключи Хронику.")
+            return
+        self._busy = True
+        self._active_kind = "claim_extraction"
+        self.status.setText(
+            "Хроника проверяет исходный текст и формирует кандидаты памяти. "
+            "Ни одно воспоминание не будет сохранено без отдельного принятия."
+        )
+        self._update_controls()
+        worker = _ClaimExtractionWorker(self.runtime, source_text)
+        worker.setAutoDelete(False)
+        worker.signals.finished.connect(self._on_claims_extracted)
+        worker.signals.failed.connect(self._on_failed)
+        self._worker = worker
+        self.pool.start(worker)
+
+    def _on_claims_extracted(self, candidates: object) -> None:
+        self._worker = None
+        self._busy = False
+        self._active_kind = None
+        self._update_controls()
+        self.status.setText(f"Хроника подготовила кандидатов памяти: {len(candidates)}. Требуется проверка.")
+        if candidates:
+            self.review_memory_candidates()
 
     def review_memory_candidates(self) -> None:
         if self._busy:
@@ -658,6 +714,7 @@ class ChronicleChatTab(QWidget):
         self.propose_button.setEnabled(self.runtime.chronicle_connected and not self._busy)
         self.autonomous_button.setEnabled(self.runtime.chronicle_connected and not self._busy)
         self.plan_button.setEnabled(self.runtime.chronicle_connected and not self._busy)
+        self.extract_claims_button.setEnabled(self.runtime.chronicle_connected and not self._busy)
         plan = self.runtime.operation_ledger.get_plan(self._active_plan_id) if self._active_plan_id and self.runtime.operation_ledger.available else None
         self.continue_plan_button.setEnabled(bool(plan and plan["status"] in {"draft", "active", "paused"} and not self._busy))
         self.cancel_plan_button.setEnabled(bool(plan and plan["status"] not in {"completed", "failed", "cancelled"} and not self._busy))
@@ -671,6 +728,8 @@ class ChronicleChatTab(QWidget):
         self.status.setText("Запрошена остановка ответа Хроники…")
         if self._active_kind in {"proposal", "plan_proposal"}:
             self.runtime.agent.cancel()
+        elif self._active_kind == "claim_extraction":
+            self.runtime.memory_intake.cancel_extraction()
         elif self._active_kind == "plan_step":
             if self._active_plan_id:
                 self.runtime.operation_ledger.request_stop(self._active_plan_id)
@@ -703,6 +762,7 @@ class ChronicleChatTab(QWidget):
             self.propose_button.setEnabled(connected and not self._busy)
             self.autonomous_button.setEnabled(connected and not self._busy)
             self.plan_button.setEnabled(connected and not self._busy)
+            self.extract_claims_button.setEnabled(connected and not self._busy)
             if not connected:
                 self.status.setText("Хроника отключена. Подключи её на вкладке «Когнитивный цикл».")
 
@@ -710,6 +770,8 @@ class ChronicleChatTab(QWidget):
         if self._busy:
             if self._active_kind in {"proposal", "plan_proposal"}:
                 self.runtime.agent.cancel()
+            elif self._active_kind == "claim_extraction":
+                self.runtime.memory_intake.cancel_extraction()
             elif self._active_kind == "plan_step":
                 if self._active_plan_id:
                     self.runtime.operation_ledger.request_stop(self._active_plan_id)
