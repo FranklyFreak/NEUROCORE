@@ -42,6 +42,10 @@ class OperationLedger:
                 item,
             )
 
+    @property
+    def has_running_steps(self) -> bool:
+        return self.available and self.store.has_running_execution_steps()
+
     def _require_available(self) -> None:
         if not self.available:
             raise PlanPolicyError("Execution ledger schema is not available in this Runtime")
