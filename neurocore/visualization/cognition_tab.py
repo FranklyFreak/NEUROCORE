@@ -7,7 +7,7 @@ from PySide6.QtCore import QObject, QRunnable, QThreadPool, QTimer, Signal
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel,
     QLineEdit, QListWidget, QListWidgetItem, QPushButton, QPlainTextEdit,
-    QVBoxLayout, QWidget, QMessageBox, QFileDialog,
+    QVBoxLayout, QWidget, QMessageBox, QFileDialog, QInputDialog,
 )
 
 from neurocore.core.runtime import NeuroCore
@@ -154,6 +154,23 @@ class CognitiveCycleTab(QWidget):
         ))
         root.addWidget(workspace_group)
 
+        backup_group = QGroupBox("Резервное копирование проектов")
+        backup_layout = QVBoxLayout(backup_group)
+        self.backup_project_list = QListWidget()
+        self.backup_project_list.setMaximumHeight(100)
+        backup_layout.addWidget(self.backup_project_list)
+        backup_buttons = QHBoxLayout()
+        self.backup_register_button = QPushButton("Добавить проект…")
+        self.backup_create_button = QPushButton("Создать и проверить backup")
+        backup_buttons.addWidget(self.backup_register_button)
+        backup_buttons.addWidget(self.backup_create_button)
+        backup_layout.addLayout(backup_buttons)
+        self.backup_status = QLabel("Резервируются только явно зарегистрированные проекты; секреты и зависимости исключаются.")
+        self.backup_status.setWordWrap(True)
+        backup_layout.addWidget(self.backup_status)
+        root.addWidget(backup_group)
+        self.refresh_backup_projects()
+
         output_group = QGroupBox("Последнее наблюдение модели")
         output_layout = QVBoxLayout(output_group)
         self.ttft_label = QLabel("TTFT: ещё не измерялось")
@@ -186,6 +203,62 @@ class CognitiveCycleTab(QWidget):
         self.persona_save_button.clicked.connect(self.save_persona)
         self.persona_reload_button.clicked.connect(self.reload_persona)
         self.workspace_select_button.clicked.connect(self.select_workspace_root)
+        self.backup_register_button.clicked.connect(self.register_backup_project)
+        self.backup_create_button.clicked.connect(self.create_project_backup)
+
+    def refresh_backup_projects(self) -> None:
+        self.backup_project_list.clear()
+        for project in self.runtime.project_backups.list_projects():
+            item = QListWidgetItem(f"{project['name']} — {project['root']}")
+            item.setData(Qt.ItemDataRole.UserRole, project["name"])
+            self.backup_project_list.addItem(item)
+        self.backup_create_button.setEnabled(self.backup_project_list.count() > 0)
+
+    def register_backup_project(self) -> None:
+        if self.runtime.autonomy_scheduler.is_active or self.runtime.agent.is_busy:
+            self.backup_status.setText("Сначала останови текущую автономную или агентную операцию.")
+            return
+        selected = QFileDialog.getExistingDirectory(
+            self, "Выбрать корень проекта для резервного копирования",
+        )
+        if not selected:
+            return
+        name, accepted = QInputDialog.getText(
+            self, "Имя проекта", "Короткое имя проекта (латиница, цифры, точка, дефис, подчёркивание):",
+        )
+        if not accepted:
+            return
+        try:
+            project = self.runtime.project_backups.register_project(name.strip(), selected)
+            self.backup_status.setText(f"Проект зарегистрирован: {project['name']}")
+            self.refresh_backup_projects()
+        except Exception as exc:
+            self.backup_status.setText(f"Не удалось зарегистрировать проект: {type(exc).__name__}: {exc}")
+
+    def create_project_backup(self) -> None:
+        item = self.backup_project_list.currentItem()
+        if item is None:
+            return
+        name = item.data(Qt.ItemDataRole.UserRole)
+        answer = QMessageBox.question(
+            self, "Создать резервную копию",
+            f"Создать и проверить ZIP-копию проекта «{name}»?\\n\\n"
+            "Из архива исключаются секреты, .git, виртуальные окружения и зависимости.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            result = self.runtime.project_backups.backup_project(name)
+            verification = self.runtime.project_backups.verify_backup(result["backup_name"])
+            self.backup_status.setText(
+                f"Backup создан и проверен: {result['backup_name']} · "
+                f"{result['file_count']} файлов · {result['total_size_bytes']} байт · "
+                f"проверка: {verification['status']}"
+            )
+        except Exception as exc:
+            self.backup_status.setText(f"Ошибка резервного копирования: {type(exc).__name__}: {exc}")
 
     def select_workspace_root(self) -> None:
         if self.runtime.autonomy_scheduler.is_active or self.runtime.agent.is_busy:
