@@ -124,6 +124,7 @@ class FileSandboxService:
             folded = part.casefold()
             if (
                 ":" in part or any(char in part for char in '<>"|?*')
+                or any(ord(char) < 32 for char in part)
                 or part.endswith((" ", "."))
                 or folded.split(".")[0] in {"con", "prn", "aux", "nul"}
                 or any(folded.split(".")[0] == f"{prefix}{number}" for prefix in ("com", "lpt") for number in range(1, 10))
