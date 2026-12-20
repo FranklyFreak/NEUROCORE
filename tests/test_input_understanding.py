@@ -41,6 +41,32 @@ class InputUnderstandingServiceTests(unittest.TestCase):
         self.assertEqual(result.categories, ("ambiguous_or_unclassified",))
         self.assertNotIn("fact_assertion", result.categories)
 
+    def test_explicit_self_description_extracts_structured_claim(self):
+        result = self.service.understand("Меня зовут Валера.", "message-8")
+        self.assertEqual(len(result.claims), 1)
+        claim = result.claims[0]
+        self.assertEqual((claim.subject, claim.predicate, claim.object), ("user", "name", "Валера"))
+        self.assertEqual(claim.claim_type, "semantic")
+        self.assertEqual(claim.evidence_quote, "Меня зовут Валера.")
+
+    def test_question_hypothesis_negation_and_quote_never_create_claims(self):
+        for text in (
+            "Меня зовут Валера?",
+            "Думаю, меня зовут Валера",
+            "Меня зовут не Валера",
+            "Он сказал: «Меня зовут Валера»",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.service.understand(text, "safe-check").claims, ())
+
+    def test_temporal_event_claim_keeps_event_marker_and_verbatim_evidence(self):
+        result = self.service.understand("Вчера мы запустили Хронику.", "message-9")
+        self.assertEqual(len(result.claims), 1)
+        claim = result.claims[0]
+        self.assertEqual(claim.claim_type, "episodic")
+        self.assertEqual(claim.temporal_marker, "вчера")
+        self.assertEqual(claim.evidence_quote, "Вчера мы запустили Хронику.")
+
     def test_invalid_input_is_rejected(self):
         with self.assertRaises(ValueError):
             self.service.understand(" ", "message-7")
