@@ -89,10 +89,11 @@ class ConversationService:
         with self._lock:
             if self._active_request_id is not None:
                 raise ConversationBusyError("Cannot clear conversation during an active request")
+            in_memory_count = len(self._messages)
             self._messages.clear()
             count = (
                 self.runtime.store.clear_conversation_messages()
-                if self._history_persistence_enabled else len(self._messages)
+                if self._history_persistence_enabled else in_memory_count
             )
         self.runtime.emit(
             "conversation.history_cleared", self.COMPONENT_ID,
