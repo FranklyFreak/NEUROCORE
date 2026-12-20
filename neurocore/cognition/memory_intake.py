@@ -105,6 +105,17 @@ class MemoryIntakeService:
         if self.runtime.agent.is_busy:
             raise RuntimeError("Finish or cancel the agent proposal before semantic extraction")
         request_id = str(uuid4())
+        source_message_id = message_id or str(uuid4())
+        heuristic = InputUnderstandingService().understand(source_text, source_message_id)
+        unsafe_source = (
+            heuristic.contains_question
+            or "hypothesis_or_opinion" in heuristic.categories
+            or "quotation" in heuristic.categories
+            or (
+                heuristic.contains_negation
+                and "preference_or_rule" not in heuristic.categories
+            )
+        )
         cancel_event = Event()
         with self._lock:
             if self._closed:
@@ -150,7 +161,7 @@ class MemoryIntakeService:
                 raise ValueError("Chronicle returned an invalid claims list")
             claims: list[ExtractedClaim] = []
             allowed_temporal = {"current", "past", "future", "unspecified"}
-            for raw in raw_claims:
+            for raw in ([] if unsafe_source else raw_claims):
                 required = {
                     "subject", "predicate", "object", "claim_type", "polarity",
                     "temporal_marker", "temporal_relation", "correction_intent",
@@ -200,14 +211,14 @@ class MemoryIntakeService:
                     extraction_method="chronicle_structured_parse",
                 ))
             understanding = MessageUnderstanding(
-                message_id=message_id or str(uuid4()),
-                categories=("llm_structured_claims",) if claims else ("ambiguous_or_unclassified",),
+                message_id=source_message_id,
+                categories=tuple(dict.fromkeys((*heuristic.categories, "llm_structured_claims"))) if claims else heuristic.categories,
                 cues=("llm_structured_claims",) if claims else (),
                 temporal_markers=tuple(dict.fromkeys(
                     claim.temporal_marker for claim in claims if claim.temporal_marker
                 )),
                 contains_negation=any(claim.polarity == "negative" for claim in claims),
-                contains_question=False,
+                contains_question=heuristic.contains_question,
                 confidence=round(sum(item.confidence for item in claims) / len(claims), 3) if claims else 0.0,
                 claims=tuple(claims),
                 policy="chronicle_structured_claims_not_verified_facts",
