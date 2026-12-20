@@ -49,8 +49,10 @@ class AgentController:
         "attention.recompute",
         "consolidation.extract_candidates", "consolidation.analyze_candidates",
         "consolidation.review_candidate", "memory_intake.review_candidate",
+        "system.info", "json.parse", "workspace.list", "workspace.read", "workspace.write",
     }
     ALWAYS_CONFIRM_ACTIONS = {
+        "workspace.write",
         "goal.update", "goal.transition",
         "task.transition", "task.assign_goal", "task.unassign_goal",
         "task.attach_context", "task.detach_context",
@@ -94,6 +96,11 @@ class AgentController:
         "consolidation.analyze_candidates": {},
         "consolidation.review_candidate": {"candidate_id": "UUID", "decision": "accepted|rejected|deferred"},
         "memory_intake.review_candidate": {"candidate_id": "UUID", "decision": "accepted|rejected|deferred"},
+        "system.info": {},
+        "json.parse": {"text": "JSON text, maximum 1 MB"},
+        "workspace.list": {"path": "relative directory?", "limit": "1..500?"},
+        "workspace.read": {"path": "relative workspace text file"},
+        "workspace.write": {"path": "relative workspace text file", "content": "UTF-8 text", "overwrite": "boolean?"},
     }
     ACTION_LABELS = {
         "goal.create": "Создавать цели",
@@ -128,6 +135,11 @@ class AgentController:
         "consolidation.analyze_candidates": "Анализировать кандидатов в знания",
         "consolidation.review_candidate": "Принимать решения по кандидатам",
         "memory_intake.review_candidate": "Подтверждать или отклонять предложения воспоминаний из диалога",
+        "system.info": "Получать безопасную сводку характеристик системы",
+        "json.parse": "Разбирать ограниченный JSON без исполнения содержимого",
+        "workspace.list": "Просматривать файлы в изолированной рабочей зоне",
+        "workspace.read": "Читать текстовые файлы в изолированной рабочей зоне",
+        "workspace.write": "Создавать и изменять файлы в изолированной рабочей зоне",
     }
 
     def __init__(self, runtime, llm_service: LLMService, *, max_proposal_chars: int = 12000):
@@ -391,6 +403,11 @@ class AgentController:
             "consolidation.analyze_candidates": (set(), set()),
             "consolidation.review_candidate": ({"candidate_id", "decision"}, {"candidate_id", "decision"}),
             "memory_intake.review_candidate": ({"candidate_id", "decision"}, {"candidate_id", "decision"}),
+            "system.info": (set(), set()),
+            "json.parse": ({"text"}, {"text"}),
+            "workspace.list": ({"path", "limit"}, set()),
+            "workspace.read": ({"path"}, {"path"}),
+            "workspace.write": ({"path", "content", "overwrite"}, {"path", "content"}),
         }
         if action_type == "none":
             if args:
@@ -408,6 +425,7 @@ class AgentController:
             "link_id", "concept_id", "alias", "relation_type", "source_concept_id",
             "target_concept_id", "transition", "expected_status", "rationale", "reason",
             "destination_component_id", "status", "event_date", "candidate_id", "decision",
+            "text", "path", "content",
         }
         for key, value in args.items():
             if key in string_fields:
@@ -415,9 +433,20 @@ class AgentController:
                     raise AgentPolicyError(f"Required string argument is invalid: {key}")
                 if value is not None and not isinstance(value, str):
                     raise AgentPolicyError(f"Invalid string argument: {key}")
-                if isinstance(value, str) and len(value) > (256 if key.endswith("_id") else 8000):
+                limit = (
+                    1_000_000 if key in {"text", "content"}
+                    else 1024 if key == "path"
+                    else 256 if key.endswith("_id")
+                    else 8000
+                )
+                if isinstance(value, str) and len(value.encode("utf-8")) > limit:
                     raise AgentPolicyError(f"String argument is too long: {key}")
 
+        if "limit" in args:
+            if not isinstance(args["limit"], int) or not 1 <= args["limit"] <= 500:
+                raise AgentPolicyError("Workspace list limit must be between 1 and 500")
+        if "overwrite" in args and not isinstance(args["overwrite"], bool):
+            raise AgentPolicyError("Workspace overwrite flag must be boolean")
         if "capacity" in args:
             capacity = args["capacity"]
             if isinstance(capacity, bool) or not isinstance(capacity, int) or not 1 <= capacity <= 100:
@@ -515,6 +544,9 @@ class AgentController:
                 else "cognition.memory_intake" if action_type.startswith("memory_intake.")
                 else "knowledge.concept_service" if action_type.startswith("concept.")
                 else "attention.attention_service" if action_type.startswith("attention.")
+                else "tools.system_info" if action_type == "system.info"
+                else "tools.json_parser" if action_type == "json.parse"
+                else "tools.workspace" if action_type.startswith("workspace.")
                 else None
             )
             if target_component_id is None:
@@ -677,6 +709,20 @@ class AgentController:
                 elif proposal.action_type == "memory_intake.review_candidate":
                     result = self.runtime.memory_intake.review(
                         args["candidate_id"], args["decision"], actor="user:desktop_interface",
+                    )
+                elif proposal.action_type == "system.info":
+                    result = self.runtime.system_info.snapshot()
+                elif proposal.action_type == "json.parse":
+                    result = self.runtime.json_parser.parse(args["text"])
+                elif proposal.action_type == "workspace.list":
+                    result = self.runtime.workspace.list_files(
+                        args.get("path", ""), limit=args.get("limit", 100),
+                    )
+                elif proposal.action_type == "workspace.read":
+                    result = {"path": args["path"], "content": self.runtime.workspace.read_text(args["path"])}
+                elif proposal.action_type == "workspace.write":
+                    result = self.runtime.workspace.write_text(
+                        args["path"], args["content"], overwrite=args.get("overwrite", False),
                     )
                 else:
                     raise AgentPolicyError("Action type is not implemented")
