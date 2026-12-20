@@ -96,6 +96,31 @@ class CognitiveCycleTab(QWidget):
         control_layout.addLayout(buttons)
         root.addWidget(controls)
 
+        heartbeat_group = QGroupBox("Автономное сердце (Heartbeat)")
+        heartbeat_layout = QVBoxLayout(heartbeat_group)
+        self.heartbeat_status = QLabel("Heartbeat выключен. Автономный запуск не выполняется.")
+        self.heartbeat_status.setWordWrap(True)
+        heartbeat_layout.addWidget(self.heartbeat_status)
+        heartbeat_form = QFormLayout()
+        self.heartbeat_threshold = QDoubleSpinBox()
+        self.heartbeat_threshold.setRange(5.0, 3600.0)
+        self.heartbeat_threshold.setDecimals(0)
+        self.heartbeat_threshold.setSuffix(" с")
+        self.heartbeat_threshold.setValue(300.0)
+        heartbeat_form.addRow("Порог бездействия:", self.heartbeat_threshold)
+        heartbeat_layout.addLayout(heartbeat_form)
+        heartbeat_buttons = QHBoxLayout()
+        self.heartbeat_enable_button = QPushButton("Включить Heartbeat")
+        self.heartbeat_disable_button = QPushButton("Выключить Heartbeat")
+        heartbeat_buttons.addWidget(self.heartbeat_enable_button)
+        heartbeat_buttons.addWidget(self.heartbeat_disable_button)
+        heartbeat_layout.addLayout(heartbeat_buttons)
+        heartbeat_layout.addWidget(QLabel(
+            "Запускается не более одного заранее подтверждённого плана за период бездействия. "
+            "Heartbeat не создаёт цели и не выдаёт разрешения. После перезапуска выключен."
+        ))
+        root.addWidget(heartbeat_group)
+
         output_group = QGroupBox("Последнее наблюдение модели")
         output_layout = QVBoxLayout(output_group)
         self.ttft_label = QLabel("TTFT: ещё не измерялось")
@@ -123,6 +148,33 @@ class CognitiveCycleTab(QWidget):
         self.resume_button.clicked.connect(self.resume_cycle)
         self.stop_button.clicked.connect(self.stop_cycle)
         self.clear_history_button.clicked.connect(self.clear_history)
+        self.heartbeat_enable_button.clicked.connect(self.enable_heartbeat)
+        self.heartbeat_disable_button.clicked.connect(self.disable_heartbeat)
+
+    def enable_heartbeat(self) -> None:
+        answer = QMessageBox.question(
+            self,
+            "Включение автономного сердца",
+            "Разрешить Heartbeat запускать один заранее подтверждённый план после периода бездействия?\n\n"
+            "Неподтверждённые шаги не запускаются. Автозапуск после перезапуска приложения выключен.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            self.runtime.heartbeat.enable(
+                idle_threshold_seconds=self.heartbeat_threshold.value(),
+            )
+            self.connection_status.setText("Heartbeat включён. Автономность ограничена подтверждёнными планами.")
+        except Exception as exc:
+            self.connection_status.setText(f"Не удалось включить Heartbeat: {type(exc).__name__}: {exc}")
+        self.refresh()
+
+    def disable_heartbeat(self) -> None:
+        self.runtime.heartbeat.disable(reason="user_disabled")
+        self.connection_status.setText("Heartbeat выключен.")
+        self.refresh()
 
     def _run_async(self, callback: Callable[[], object], on_success: Callable[[object], None]) -> None:
         if self._busy:
@@ -343,6 +395,20 @@ class CognitiveCycleTab(QWidget):
         self.resume_button.setEnabled(state in {"paused", "pausing"})
         self.stop_button.setEnabled(state in {"running", "paused", "pausing", "stopping"})
         self.clear_history_button.setEnabled(not self._busy and state == "stopped" and not snapshot["in_flight"])
+
+        heartbeat = self.runtime.heartbeat.snapshot()
+        heartbeat_state = "включён" if heartbeat["enabled"] else "выключен"
+        self.heartbeat_status.setText(
+            f"Состояние: {heartbeat_state} · бездействие: {heartbeat['idle_seconds']:.0f} с / "
+            f"{heartbeat['idle_threshold_seconds']:.0f} с · последний план: "
+            f"{heartbeat['last_plan_id'] or 'нет'}"
+            + (f" · ошибка: {heartbeat['last_error']}" if heartbeat["last_error"] else "")
+        )
+        self.heartbeat_enable_button.setEnabled(
+            not heartbeat["enabled"] and not self._busy and connected
+        )
+        self.heartbeat_disable_button.setEnabled(heartbeat["enabled"])
+        self.heartbeat_threshold.setEnabled(not heartbeat["enabled"])
 
         last_result = snapshot["last_result"]
         if last_result is not None and last_result.cycle_id != self._last_output_cycle:
