@@ -125,8 +125,17 @@ class MemoryIntakeService:
             raise RuntimeError("Stop the cognitive cycle before semantic extraction")
         if self.runtime.agent.is_busy:
             raise RuntimeError("Finish or cancel the agent proposal before semantic extraction")
+        if not isinstance(message_id, str) or not message_id.strip():
+            raise ValueError("A persisted source conversation message ID is required")
+        source_message = self.runtime.store.get_conversation_message(message_id)
+        if (
+            source_message is None
+            or source_message["role"] != "user"
+            or " ".join(source_message["content"].split()) != source_text
+        ):
+            raise ValueError("Extraction source must match an existing persisted user message")
         request_id = str(uuid4())
-        source_message_id = message_id or str(uuid4())
+        source_message_id = message_id
         heuristic = InputUnderstandingService().understand(source_text, source_message_id)
         unsafe_source = (
             heuristic.contains_question
