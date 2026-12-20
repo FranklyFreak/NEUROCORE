@@ -32,6 +32,10 @@ class AutonomyScheduler:
         "concept.create",
         "concept.add_alias",
         "attention.recompute",
+        "system.info",
+        "json.parse",
+        "workspace.list",
+        "workspace.read",
     })
 
     def __init__(
