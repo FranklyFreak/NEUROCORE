@@ -93,17 +93,30 @@ class NeuroCore0952RegressionTests(unittest.TestCase):
 
     def test_confirmed_user_profile_is_passed_with_memory_provenance(self):
         memory = self.runtime.memory.create(
-            "semantic", "Меня зовут Валера", "conversation:test-message",
+            "semantic", "Меня зовут Валера", "conversation:name-message",
             tags=("dialogue_intake", "user_confirmed"),
             metadata={"dialogue_claim": {
                 "subject": "user", "predicate": "name", "object": "Валера",
                 "evidence_quote": "Меня зовут Валера",
             }},
         )
-        snapshot = CognitiveContextBuilder(self.runtime).build("Как меня зовут?")
+        creator_memory = self.runtime.memory.create(
+            "semantic", "Я тебя создал", "conversation:creator-message",
+            tags=("dialogue_intake", "user_confirmed"),
+            metadata={"dialogue_claim": {
+                "subject": "user", "predicate": "created", "object": "тебя",
+                "evidence_quote": "Я тебя создал",
+            }},
+        )
+        snapshot = CognitiveContextBuilder(self.runtime).build("Кто меня создал?")
         profile = snapshot.system_identity["user_profile"]
-        self.assertTrue(any(item["memory_id"] == memory.memory_id for item in profile))
-        self.assertEqual(profile[0]["claim"]["object"], "Валера")
+        profile_ids = {item["memory_id"] for item in profile}
+        self.assertIn(memory.memory_id, profile_ids)
+        self.assertIn(creator_memory.memory_id, profile_ids)
+        self.assertEqual(
+            {item["claim"]["predicate"] for item in profile},
+            {"name", "created"},
+        )
 
     def test_multi_sentence_identity_and_creator_claims_are_both_extracted(self):
         result = InputUnderstandingService().understand(
