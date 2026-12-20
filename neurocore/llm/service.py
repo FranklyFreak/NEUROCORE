@@ -64,7 +64,7 @@ class LLMService:
                 suffix_size = max(500, prompt_budget - prefix_size - 60)
                 prompt = (
                     prompt[:prefix_size]
-                    + "\\n[середина запроса сокращена из-за бюджета контекста]\\n"
+                    + "\n[середина запроса сокращена из-за бюджета контекста]\n"
                     + prompt[-suffix_size:]
                 )
             context_budget = max(512, total_input_chars - len(self.system_prompt) - len(prompt) - 300)
