@@ -248,9 +248,13 @@ class ExecutionPlanService:
             raise ValueError("Plan intent must contain 1..12000 characters")
         if not isinstance(steps, list) or not 1 <= len(steps) <= 10:
             raise ValueError("A plan must contain between 1 and 10 steps")
-        if not created_by.strip():
+        if not isinstance(created_by, str) or not created_by.strip():
             raise ValueError("Plan creator is required")
+        if not isinstance(rationale, str) or not isinstance(expected_outcome, str):
+            raise ValueError("Plan rationale and expected outcome must be strings")
         request_key = idempotency_key or str(uuid4())
+        if not isinstance(request_key, str) or not request_key.strip() or len(request_key) > 200:
+            raise ValueError("Plan idempotency key must contain 1..200 characters")
         plan_id = str(uuid5(NAMESPACE_URL, f"neurocore-plan:{request_key}"))
         step_ids = [
             str(uuid5(NAMESPACE_URL, f"neurocore-plan:{request_key}:step:{index}"))
@@ -260,9 +264,15 @@ class ExecutionPlanService:
         for index, raw in enumerate(steps):
             if not isinstance(raw, dict):
                 raise PlanPolicyError("Every plan step must be an object")
+            allowed_step_keys = {
+                "action_type", "arguments", "intent", "rationale",
+                "expected_effect", "risk", "depends_on", "compensation_for",
+            }
+            if set(raw) - allowed_step_keys:
+                raise PlanPolicyError("Plan step contains unsupported fields")
             dependencies = raw.get("depends_on", [index - 1] if index else [])
-            if not isinstance(dependencies, list) or any(
-                not isinstance(dep, int) or dep < 0 or dep >= index for dep in dependencies
+            if not isinstance(dependencies, list) or len(set(dependencies)) != len(dependencies) or any(
+                not isinstance(dep, int) or isinstance(dep, bool) or dep < 0 or dep >= index for dep in dependencies
             ):
                 raise PlanPolicyError("Step dependencies must reference earlier step indexes")
             proposal_data = {
