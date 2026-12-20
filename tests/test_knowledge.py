@@ -285,6 +285,7 @@ class KnowledgeTests(unittest.TestCase):
         self.runtime.close()
         connection = sqlite3.connect(data_dir / "neurocore.sqlite3")
         connection.execute("DROP TABLE IF EXISTS memory_embeddings")
+        connection.execute("DROP TABLE IF EXISTS dialogue_memory_candidates")
         _downgrade_memory_associations_to_pre_b0(connection)
         connection.execute("UPDATE metadata SET value='4' WHERE key='schema_version'")
         connection.commit(); connection.close()
@@ -295,13 +296,14 @@ class KnowledgeTests(unittest.TestCase):
         ).fetchone())
         self.assertEqual(self.runtime.store._connection.execute(
             "SELECT value FROM metadata WHERE key='schema_version'"
-        ).fetchone()[0], "15")
+        ).fetchone()[0], "16")
 
     def test_v5_database_upgrade_adds_consolidation_tables_without_changing_memory(self) -> None:
         memory = self.runtime.memory.create("semantic", "Сохранённое знание до обновления", "test:user")
         data_dir = self.data_dir
         self.runtime.close()
         connection = sqlite3.connect(data_dir / "neurocore.sqlite3")
+        connection.execute("DROP TABLE IF EXISTS dialogue_memory_candidates")
         _downgrade_memory_associations_to_pre_b0(connection)
         connection.execute("UPDATE metadata SET value='5' WHERE key='schema_version'")
         connection.commit(); connection.close()
@@ -323,7 +325,7 @@ class KnowledgeTests(unittest.TestCase):
         self.runtime.close()
         db_path = data_dir / "neurocore.sqlite3"
         connection = sqlite3.connect(db_path)
-        for table in ("memory_embeddings", "concept_relations", "memory_concepts", "concept_aliases", "concepts"):
+        for table in ("memory_embeddings", "concept_relations", "memory_concepts", "concept_aliases", "concepts", "dialogue_memory_candidates"):
             connection.execute(f"DROP TABLE IF EXISTS {table}")
         _downgrade_memory_associations_to_pre_b0(connection)
         connection.execute("UPDATE metadata SET value='3' WHERE key='schema_version'")
