@@ -49,13 +49,14 @@ class AgentController:
         "attention.recompute",
         "consolidation.extract_candidates", "consolidation.analyze_candidates",
         "consolidation.review_candidate", "memory_intake.review_candidate",
-        "system.info", "json.parse", "workspace.list", "workspace.read", "workspace.write",
+        "system.info", "system.time", "json.parse", "workspace.list", "workspace.read", "workspace.write",
+        "file.list", "file.stat", "file.read", "file.write", "file.mkdir", "file.delete", "file.copy", "file.move", "file.rename",
         "backup.list", "backup.verify", "backup.create", "sandbox.execute",
         "feedback.record", "memory.retention.preview", "memory.retention.archive",
     }
     ALWAYS_CONFIRM_ACTIONS = {
-        "workspace.write", "backup.create", "sandbox.execute",
-        "feedback.record", "memory.retention.archive",
+        "workspace.write", "file.write", "file.mkdir", "file.delete", "file.copy", "file.move", "file.rename",
+        "backup.create", "sandbox.execute", "feedback.record", "memory.retention.archive",
         "goal.update", "goal.transition",
         "task.transition", "task.assign_goal", "task.unassign_goal",
         "task.attach_context", "task.detach_context",
@@ -100,10 +101,20 @@ class AgentController:
         "consolidation.review_candidate": {"candidate_id": "UUID", "decision": "accepted|rejected|deferred"},
         "memory_intake.review_candidate": {"candidate_id": "UUID", "decision": "accepted|rejected|deferred"},
         "system.info": {},
+        "system.time": {},
         "json.parse": {"text": "JSON text, maximum 1 MB"},
         "workspace.list": {"path": "relative directory?", "limit": "1..500?"},
         "workspace.read": {"path": "relative workspace text file"},
         "workspace.write": {"path": "relative workspace text file", "content": "UTF-8 text", "overwrite": "boolean?"},
+        "file.list": {"path": "relative directory?", "limit": "1..500?", "recursive": "boolean?"},
+        "file.stat": {"path": "relative sandbox path"},
+        "file.read": {"path": "relative sandbox file; result is base64"},
+        "file.write": {"path": "relative sandbox path", "content_base64": "base64 bytes", "overwrite": "boolean?"},
+        "file.mkdir": {"path": "relative sandbox directory", "parents": "boolean?"},
+        "file.delete": {"path": "relative sandbox path", "recursive": "boolean?"},
+        "file.copy": {"source": "relative source path", "destination": "relative destination path", "overwrite": "boolean?"},
+        "file.move": {"source": "relative source path", "destination": "relative destination path", "overwrite": "boolean?"},
+        "file.rename": {"path": "relative source path", "new_name": "single path segment", "overwrite": "boolean?"},
         "backup.list": {"project": "registered project name?"},
         "backup.verify": {"backup_name": "backup ZIP file name"},
         "backup.create": {"project": "registered project name"},
@@ -146,10 +157,20 @@ class AgentController:
         "consolidation.review_candidate": "Принимать решения по кандидатам",
         "memory_intake.review_candidate": "Подтверждать или отклонять предложения воспоминаний из диалога",
         "system.info": "Получать безопасную сводку характеристик системы",
+        "system.time": "Получать фактическое локальное время и часовой пояс компьютера",
         "json.parse": "Разбирать ограниченный JSON без исполнения содержимого",
         "workspace.list": "Просматривать файлы в изолированной рабочей зоне",
         "workspace.read": "Читать текстовые файлы в изолированной рабочей зоне",
         "workspace.write": "Создавать и изменять файлы в изолированной рабочей зоне",
+        "file.list": "Просматривать файлы и папки проекта в файловой песочнице",
+        "file.stat": "Получать свойства файла или папки в файловой песочнице",
+        "file.read": "Читать файлы любого типа из файловой песочницы",
+        "file.write": "Создавать и изменять файлы любого типа в файловой песочнице",
+        "file.mkdir": "Создавать папки в файловой песочнице",
+        "file.delete": "Удалять файлы и папки в файловой песочнице",
+        "file.copy": "Копировать файлы и папки внутри файловой песочницы",
+        "file.move": "Перемещать файлы и папки внутри файловой песочницы",
+        "file.rename": "Переименовывать файлы и папки в файловой песочнице",
         "backup.list": "Просматривать резервные копии зарегистрированных проектов",
         "backup.verify": "Проверять целостность резервной копии",
         "backup.create": "Создавать резервную копию зарегистрированного проекта",
@@ -587,8 +608,10 @@ class AgentController:
                 else "knowledge.concept_service" if action_type.startswith("concept.")
                 else "attention.attention_service" if action_type.startswith("attention.")
                 else "tools.system_info" if action_type == "system.info"
+                else "tools.system_time" if action_type == "system.time"
                 else "tools.json_parser" if action_type == "json.parse"
                 else "tools.workspace" if action_type.startswith("workspace.")
+                else "tools.file_sandbox" if action_type.startswith("file.")
                 else "tools.project_backup" if action_type.startswith("backup.")
                 else "tools.restricted_sandbox" if action_type == "sandbox.execute"
                 else "cognition.feedback" if action_type == "feedback.record"
@@ -758,6 +781,8 @@ class AgentController:
                     )
                 elif proposal.action_type == "system.info":
                     result = self.runtime.system_info.snapshot()
+                elif proposal.action_type == "system.time":
+                    result = self.runtime.system_time.snapshot()
                 elif proposal.action_type == "json.parse":
                     result = self.runtime.json_parser.parse(args["text"])
                 elif proposal.action_type == "workspace.list":
@@ -769,6 +794,39 @@ class AgentController:
                 elif proposal.action_type == "workspace.write":
                     result = self.runtime.workspace.write_text(
                         args["path"], args["content"], overwrite=args.get("overwrite", False),
+                    )
+                elif proposal.action_type == "file.list":
+                    result = self.runtime.file_sandbox.list_entries(
+                        args.get("path", ""), limit=args.get("limit", 100),
+                        recursive=args.get("recursive", False),
+                    )
+                elif proposal.action_type == "file.stat":
+                    result = self.runtime.file_sandbox.stat(args["path"])
+                elif proposal.action_type == "file.read":
+                    result = self.runtime.file_sandbox.read(args["path"])
+                elif proposal.action_type == "file.write":
+                    result = self.runtime.file_sandbox.write(
+                        args["path"], args["content_base64"], overwrite=args.get("overwrite", False),
+                    )
+                elif proposal.action_type == "file.mkdir":
+                    result = self.runtime.file_sandbox.mkdir(
+                        args["path"], parents=args.get("parents", False),
+                    )
+                elif proposal.action_type == "file.delete":
+                    result = self.runtime.file_sandbox.delete(
+                        args["path"], recursive=args.get("recursive", False),
+                    )
+                elif proposal.action_type == "file.copy":
+                    result = self.runtime.file_sandbox.copy(
+                        args["source"], args["destination"], overwrite=args.get("overwrite", False),
+                    )
+                elif proposal.action_type == "file.move":
+                    result = self.runtime.file_sandbox.move(
+                        args["source"], args["destination"], overwrite=args.get("overwrite", False),
+                    )
+                elif proposal.action_type == "file.rename":
+                    result = self.runtime.file_sandbox.rename(
+                        args["path"], args["new_name"], overwrite=args.get("overwrite", False),
                     )
                 elif proposal.action_type == "backup.list":
                     result = self.runtime.project_backups.list_backups(
