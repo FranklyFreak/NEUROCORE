@@ -161,10 +161,6 @@ class ChronicleChatTab(QWidget):
                 checkbox.setToolTip(
                     "Разрешено включить по желанию пользователя. Добавление псевдонима будет выполняться автоматически только после явного включения."
                 )
-            else:
-                checkbox.toggled.connect(
-                    lambda enabled, kind=action_type: self.runtime.agent.set_auto_allowed(kind, enabled)
-                )
             self.permission_checks[action_type] = checkbox
             permission_layout.addWidget(checkbox)
         permission_scroll = QScrollArea()

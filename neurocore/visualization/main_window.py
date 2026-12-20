@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
 from uuid import uuid4
 
 from PySide6.QtCore import Qt, QTimer, QDateTime
@@ -35,6 +36,8 @@ class MainWindow(QMainWindow):
         self.selected_memory_ids: set[str] = set()
         self._semantic_scores: dict[str, float] = {}
         self.active_ids: set[str] = set()
+        self.active_calls: list[dict] = []
+        self._activity_summary: dict[str, dict] = {}
         self.setWindowTitle("NEUROCORE — обозреватель когнитивной системы")
         self.resize(1500, 940)
         self._build_ui()
@@ -45,7 +48,7 @@ class MainWindow(QMainWindow):
         self._refresh_semantic_status()
         self._refresh_timer = QTimer(self)
         self._refresh_timer.timeout.connect(self.refresh_activity)
-        self._refresh_timer.start(1500)
+        self._refresh_timer.start(100)
 
     def _build_ui(self) -> None:
         self.tabs = QTabWidget()
@@ -825,7 +828,7 @@ class MainWindow(QMainWindow):
         self.component_list.blockSignals(False)
         if self.selected_id not in {node.component_id for node in snapshot.nodes}:
             self.selected_id = snapshot.nodes[0].component_id if snapshot.nodes else None
-        self.graph_canvas.set_graph(snapshot, self.selected_id, self.active_ids)
+        self.graph_canvas.set_graph(snapshot, self.selected_id, self.active_ids, self.active_calls)
         self._show_details(self.selected_id); self.refresh_activity()
 
     def _selection_changed(self, current: QListWidgetItem | None, _previous: QListWidgetItem | None) -> None:
@@ -834,7 +837,7 @@ class MainWindow(QMainWindow):
         if component_id != self.selected_id:
             self.selected_id = component_id; self.runtime.record_selection(component_id)
             self._show_details(component_id)
-            self.graph_canvas.set_graph(self.runtime.graph.snapshot(self.area_filter.currentData()), self.selected_id, self.active_ids)
+            self.graph_canvas.set_graph(self.runtime.graph.snapshot(self.area_filter.currentData()), self.selected_id, self.active_ids, self.active_calls)
             self.refresh_activity()
 
     def _show_details(self, component_id: str | None) -> None:
@@ -844,23 +847,99 @@ class MainWindow(QMainWindow):
         dependencies = "\n".join(
             f"  • {ru.component_name(self.runtime.registry.get(dep).name)} ({dep})" for dep in item.dependencies
         ) or "  Нет"
+        activity = self._activity_summary.get(component_id, {})
+        recent_lines = activity.get("recent", [])
+        activity_text = (
+            f"\n\nРЕАЛЬНЫЕ ОБРАЩЕНИЯ КОМПОНЕНТА\n"
+            f"Исходящие вызовы: {activity.get('outgoing', 0)} · входящие: {activity.get('incoming', 0)}\n"
+            + ("\n".join(f"  • {line}" for line in recent_lines) if recent_lines else "  Пока нет зарегистрированных межкомпонентных вызовов.")
+        )
         self.details.setPlainText(
             f"Название: {ru.component_name(item.name)}\nID: {item.component_id}\nОбласть: {ru.area(item.area)}\n"
             f"Тип: {ru.component_type(item.component_type)}\nСтатус: {ru.status(item.status)}\n\n"
             f"Описание:\n{ru.description(item.description)}\n\nОбъявленные зависимости:\n{dependencies}"
+            + activity_text
         )
+
+    @staticmethod
+    def _event_time(value: str) -> datetime | None:
+        try:
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+        except (TypeError, ValueError):
+            return None
 
     def refresh_activity(self) -> None:
         self.chat_tab.refresh_connection_state()
-        events = self.runtime.store.recent_events(40)
-        self.active_ids = {item["source_id"] for item in events[:8]}
-        lines = []
+        events = self.runtime.store.recent_events(200)
+        starts: dict[str, dict] = {}
+        finishes: dict[str, dict] = {}
         for event in reversed(events):
+            data = event.get("data") or {}
+            if not isinstance(data, dict):
+                continue
+            call_id = data.get("call_id")
+            if not call_id:
+                continue
+            if event["event_type"] == "component.call_started":
+                starts[call_id] = event
+            elif event["event_type"] == "component.call_finished":
+                finishes[call_id] = event
+
+        now = datetime.now(timezone.utc)
+        self.active_calls = []
+        self.active_ids = set()
+        summaries: dict[str, dict] = {}
+        for call_id, started in starts.items():
+            data = started.get("data") or {}
+            source_id = started.get("source_id")
+            target_id = data.get("target_component_id")
+            if not source_id or not target_id:
+                continue
+            finished = finishes.get(call_id)
+            start_time = self._event_time(started.get("occurred_at"))
+            finish_time = self._event_time(finished.get("occurred_at")) if finished else None
+            if finished and finish_time:
+                age = max(0.0, (now - finish_time).total_seconds())
+                if age > 0.65:
+                    continue
+                phase = min(1.0, age / 0.45)
+                status = (finished.get("data") or {}).get("status", "completed")
+            else:
+                age = max(0.0, (now - start_time).total_seconds()) if start_time else 0.0
+                phase = (age / 0.55) % 1.0
+                status = "running"
+            self.active_calls.append({
+                "source_id": source_id,
+                "target_component_id": target_id,
+                "phase": phase,
+                "status": status,
+            })
+            if status == "running" or age <= 0.65:
+                self.active_ids.update((source_id, target_id))
+
+            for component_id, direction in ((source_id, "outgoing"), (target_id, "incoming")):
+                entry = summaries.setdefault(component_id, {"outgoing": 0, "incoming": 0, "recent": []})
+                entry[direction] += 1
+                entry["recent"].append(
+                    f"{direction}: {source_id} → {target_id} · {data.get('operation', 'call')} · {status}"
+                )
+        for entry in summaries.values():
+            entry["recent"] = entry["recent"][-8:][::-1]
+        self._activity_summary = summaries
+
+        lines = []
+        for event in reversed(events[:80]):
             timestamp = event["occurred_at"].replace("T", " ")[:19]
             lines.append(f"{timestamp}  [{ru.event_type(event['event_type'])}]  "
                          f"{ru.event_message(event['event_type'], event['message'])}")
         self.event_log.setPlainText("\n".join(lines))
-        self.graph_canvas.set_graph(self.runtime.graph.snapshot(self.area_filter.currentData()), self.selected_id, self.active_ids)
+        self.graph_canvas.set_graph(
+            self.runtime.graph.snapshot(self.area_filter.currentData()),
+            self.selected_id, self.active_ids, self.active_calls,
+        )
+        if self.selected_id:
+            self._show_details(self.selected_id)
 
     def _create_memory(self) -> None:
         try:

@@ -46,11 +46,6 @@ class GraphCanvas:
             pass
         self._edge_visual = scene.visuals.Line(parent=self.view.scene, method="gl", width=1.5,
                                                color=(0.32, 0.48, 0.68, 0.55), connect="segments")
-        self._active_edge_visual = scene.visuals.Line(
-            parent=self.view.scene, method="gl", width=3.0,
-            color=(0.18, 0.88, 1.0, 0.95), connect="segments",
-        )
-        self._pulse_visual = scene.visuals.Markers(parent=self.view.scene)
         self._node_visual = scene.visuals.Markers(parent=self.view.scene)
         self._label_visual = scene.visuals.Text("", parent=self.view.scene, color="#dce8ff",
                                                 font_size=9, anchor_x="center", anchor_y="bottom")
@@ -89,8 +84,7 @@ class GraphCanvas:
         event.handled = True
 
     def set_graph(self, snapshot: GraphSnapshot, selected_id: str | None = None,
-                  active_ids: set[str] | None = None,
-                  active_calls: list[dict] | None = None) -> None:
+                  active_ids: set[str] | None = None) -> None:
         self._snapshot = snapshot
         self._selected_id = selected_id
         active_ids = active_ids or set()
@@ -105,38 +99,6 @@ class GraphCanvas:
                                        color=(0.32, 0.48, 0.68, 0.55), width=1.5)
         else:
             self._edge_visual.set_data(pos=np.empty((0, 3), dtype=np.float32))
-
-        active_calls = active_calls or []
-        edge_lookup = {(edge.source_id, edge.target_id) for edge in snapshot.edges}
-        pulse_positions = []
-        pulse_colors = []
-        highlighted_edges = []
-        for call in active_calls:
-            source_id = call.get("source_id")
-            target_id = call.get("target_component_id")
-            if (source_id, target_id) not in edge_lookup:
-                continue
-            start = np.asarray(positions[source_id], dtype=float)
-            end = np.asarray(positions[target_id], dtype=float)
-            phase = min(1.0, max(0.0, float(call.get("phase", 0.0))))
-            pulse_positions.append(start + (end - start) * phase)
-            failed = call.get("status") == "failed"
-            pulse_colors.append(Color("#ff5c70" if failed else "#8cf7ff"))
-            highlighted_edges.extend((start, end))
-        if highlighted_edges:
-            self._active_edge_visual.set_data(
-                pos=np.asarray(highlighted_edges, dtype=np.float32),
-                color=(0.18, 0.88, 1.0, 0.95), width=3.0,
-            )
-        else:
-            self._active_edge_visual.set_data(pos=np.empty((0, 3), dtype=np.float32))
-        if pulse_positions:
-            self._pulse_visual.set_data(
-                pos=np.asarray(pulse_positions, dtype=np.float32),
-                face_color=pulse_colors, edge_color="#ffffff", edge_width=1.5, size=13,
-            )
-        else:
-            self._pulse_visual.set_data(pos=np.empty((0, 3), dtype=np.float32))
 
         if snapshot.nodes:
             node_positions = np.asarray([node.position for node in snapshot.nodes], dtype=np.float32)
