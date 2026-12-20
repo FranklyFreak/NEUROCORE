@@ -48,6 +48,15 @@ class MemoryIntakeExtractionTests(unittest.TestCase):
         self.runtime.close()
         self.temp.cleanup()
 
+    def store_source(self, text, message_id):
+        self.runtime.store.append_conversation_messages(
+            [{
+                "message_id": message_id, "role": "user", "content": text,
+                "created_at": datetime.now(timezone.utc).isoformat(),
+            }]
+        )
+        return message_id
+
     @staticmethod
     def claim(quote, object_value, predicate="name"):
         return {
@@ -65,6 +74,7 @@ class MemoryIntakeExtractionTests(unittest.TestCase):
 
     def test_chronicle_extraction_creates_review_candidates_not_memories(self):
         source = "Меня зовут Валера, я живу в Риге."
+        message_id = self.store_source(source, "stable-source-message")
         provider = ExtractionProvider({
             "claims": [
                 self.claim(source, "Валера", "name"),
@@ -73,8 +83,8 @@ class MemoryIntakeExtractionTests(unittest.TestCase):
         })
         self.runtime.agent_llm.provider = provider
         before = self.runtime.memory.list(memory_type="semantic", limit=100)
-        candidates = self.runtime.memory_intake.extract_with_chronicle(source, message_id="stable-source-message")
-        replay = self.runtime.memory_intake.extract_with_chronicle(source, message_id="stable-source-message")
+        candidates = self.runtime.memory_intake.extract_with_chronicle(source, message_id=message_id)
+        replay = self.runtime.memory_intake.extract_with_chronicle(source, message_id=message_id)
         after = self.runtime.memory.list(memory_type="semantic", limit=100)
         self.assertEqual(len(candidates), 2)
         self.assertEqual(replay, ())
@@ -87,30 +97,33 @@ class MemoryIntakeExtractionTests(unittest.TestCase):
 
     def test_hallucinated_source_quote_or_object_is_discarded(self):
         source = "Меня зовут Валера."
+        message_id = self.store_source(source, "hallucinated-source")
         provider = ExtractionProvider({
             "claims": [self.claim("Меня зовут Александр.", "Александр")]
         })
         self.runtime.agent_llm.provider = provider
-        candidates = self.runtime.memory_intake.extract_with_chronicle(source)
+        candidates = self.runtime.memory_intake.extract_with_chronicle(source, message_id=message_id)
         self.assertEqual(candidates, ())
         self.assertEqual(self.runtime.memory.list(memory_type="semantic", limit=100), [])
 
     def test_questions_are_not_converted_to_memory_candidates_even_if_model_suggests_one(self):
         source = "Меня зовут Валера?"
+        message_id = self.store_source(source, "question-source")
         provider = ExtractionProvider({
             "claims": [self.claim(source, "Валера")]
         })
         self.runtime.agent_llm.provider = provider
-        candidates = self.runtime.memory_intake.extract_with_chronicle(source)
+        candidates = self.runtime.memory_intake.extract_with_chronicle(source, message_id=message_id)
         self.assertEqual(candidates, ())
 
     def test_negative_preference_requires_negative_model_polarity(self):
         source = "Я не люблю кофе."
+        message_id = self.store_source(source, "negative-preference-source")
         negative = self.claim(source, "кофе", "likes")
         negative["polarity"] = "negative"
         provider = ExtractionProvider({"claims": [negative]})
         self.runtime.agent_llm.provider = provider
-        candidates = self.runtime.memory_intake.extract_with_chronicle(source)
+        candidates = self.runtime.memory_intake.extract_with_chronicle(source, message_id=message_id)
         self.assertEqual(len(candidates), 1)
         self.assertEqual(candidates[0].structured_claim["polarity"], "negative")
 
@@ -118,7 +131,7 @@ class MemoryIntakeExtractionTests(unittest.TestCase):
         positive = self.claim(source, "кофе", "likes")
         provider.payload = {"claims": [positive]}
         self.runtime.agent_llm.provider = provider
-        self.assertEqual(self.runtime.memory_intake.extract_with_chronicle(source), ())
+        self.assertEqual(self.runtime.memory_intake.extract_with_chronicle(source, message_id=message_id), ())
 
     def test_invalid_structured_response_fails_without_memory_write(self):
         class InvalidProvider(ExtractionProvider):
@@ -127,9 +140,11 @@ class MemoryIntakeExtractionTests(unittest.TestCase):
                     request.request_id, "not json", self.NAME, "test-model",
                     datetime.now(timezone.utc).isoformat(), 10, 4,
                 )
+        source = "Меня зовут Валера."
+        message_id = self.store_source(source, "invalid-json-source")
         self.runtime.agent_llm.provider = InvalidProvider({})
         with self.assertRaises(json.JSONDecodeError):
-            self.runtime.memory_intake.extract_with_chronicle("Меня зовут Валера.")
+            self.runtime.memory_intake.extract_with_chronicle(source, message_id=message_id)
         self.assertEqual(self.runtime.memory.list(memory_type="semantic", limit=100), [])
 
 
