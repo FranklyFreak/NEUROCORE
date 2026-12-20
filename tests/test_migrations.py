@@ -238,8 +238,8 @@ class MigrationTests(unittest.TestCase):
             connection.execute("DROP TABLE task_interruptions")
             connection.execute("DROP TABLE tasks")
             connection.execute("DROP TABLE schema_migrations")
-            connection.execute("DROP TABLE IF EXISTS conversation_messages
-        connection.execute("DROP TABLE IF EXISTS dialogue_memory_candidates")")
+            connection.execute("DROP TABLE IF EXISTS conversation_messages")
+            connection.execute("DROP TABLE IF EXISTS dialogue_memory_candidates")
             _downgrade_route_table_to_v9(connection)
             _downgrade_memory_links_to_v10(connection)
             connection.execute("UPDATE metadata SET value='7' WHERE key='schema_version'")
