@@ -68,21 +68,21 @@ class InputUnderstandingService:
     _NEGATION = re.compile(r"\b(не|нет|ни|никогда|без|нельзя|not|never|no|without)\b", re.I)
     _CORRECTION_PREFIX = re.compile(r"^(?:нет[, ]+|исправление[, ]+|точнее[, ]+)", re.I)
     _CLAIM_PATTERNS = (
-        (re.compile(r"^(?:теперь\\s+)?меня зовут\\s+(.+?)\\s*[.!]*$", re.I), "user", "name", "semantic", "positive"),
-        (re.compile(r"^(?:теперь\\s+)?я живу в\\s+(.+?)\\s*[.!]*$", re.I), "user", "lives_in", "semantic", "positive"),
-        (re.compile(r"^раньше я жил в\\s+(.+?)\\s*[.!]*$", re.I), "user", "lives_in", "semantic", "positive"),
-        (re.compile(r"^(?:теперь\\s+)?я работаю в\\s+(.+?)\\s*[.!]*$", re.I), "user", "works_at", "semantic", "positive"),
-        (re.compile(r"^(?:теперь\\s+)?я работаю\\s+(.+?)\\s*[.!]*$", re.I), "user", "works_as", "semantic", "positive"),
-        (re.compile(r"^у меня есть\\s+(.+?)\\s*[.!]*$", re.I), "user", "has", "semantic", "positive"),
-        (re.compile(r"^мне не нравится\\s+(.+?)\\s*[.!]*$", re.I), "user", "likes", "semantic", "negative"),
-        (re.compile(r"^я не люблю\\s+(.+?)\\s*[.!]*$", re.I), "user", "likes", "semantic", "negative"),
-        (re.compile(r"^мне нравится\\s+(.+?)\\s*[.!]*$", re.I), "user", "likes", "semantic", "positive"),
-        (re.compile(r"^я люблю\\s+(.+?)\\s*[.!]*$", re.I), "user", "likes", "semantic", "positive"),
-        (re.compile(r"^я предпочитаю\\s+(.+?)\\s*[.!]*$", re.I), "user", "prefers", "semantic", "positive"),
-        (re.compile(r"^я никогда не\\s+(.+?)\\s*[.!]*$", re.I), "user", "habit", "semantic", "negative"),
-        (re.compile(r"^я всегда\\s+(.+?)\\s*[.!]*$", re.I), "user", "habit", "semantic", "positive"),
-        (re.compile(r"^(?:вчера|позавчера|сегодня|недавно)\\s+мы\\s+(.+?)\\s*[.!]*$", re.I), "we", "did", "episodic", "positive"),
-        (re.compile(r"^я создал(?:а)?\\s+(.+?)\\s*[.!]*$", re.I), "user", "created", "episodic", "positive"),
+        (re.compile(r"^(?:теперь\s+)?меня зовут\s+(.+?)\s*[.!]*$", re.I), "user", "name", "semantic", "positive"),
+        (re.compile(r"^(?:теперь\s+)?я живу в\s+(.+?)\s*[.!]*$", re.I), "user", "lives_in", "semantic", "positive"),
+        (re.compile(r"^раньше я жил в\s+(.+?)\s*[.!]*$", re.I), "user", "lives_in", "semantic", "positive"),
+        (re.compile(r"^(?:теперь\s+)?я работаю в\s+(.+?)\s*[.!]*$", re.I), "user", "works_at", "semantic", "positive"),
+        (re.compile(r"^(?:теперь\s+)?я работаю\s+(.+?)\s*[.!]*$", re.I), "user", "works_as", "semantic", "positive"),
+        (re.compile(r"^у меня есть\s+(.+?)\s*[.!]*$", re.I), "user", "has", "semantic", "positive"),
+        (re.compile(r"^мне не нравится\s+(.+?)\s*[.!]*$", re.I), "user", "likes", "semantic", "negative"),
+        (re.compile(r"^я не люблю\s+(.+?)\s*[.!]*$", re.I), "user", "likes", "semantic", "negative"),
+        (re.compile(r"^мне нравится\s+(.+?)\s*[.!]*$", re.I), "user", "likes", "semantic", "positive"),
+        (re.compile(r"^я люблю\s+(.+?)\s*[.!]*$", re.I), "user", "likes", "semantic", "positive"),
+        (re.compile(r"^я предпочитаю\s+(.+?)\s*[.!]*$", re.I), "user", "prefers", "semantic", "positive"),
+        (re.compile(r"^я никогда не\s+(.+?)\s*[.!]*$", re.I), "user", "habit", "semantic", "negative"),
+        (re.compile(r"^я всегда\s+(.+?)\s*[.!]*$", re.I), "user", "habit", "semantic", "positive"),
+        (re.compile(r"^(?:вчера|позавчера|сегодня|недавно)\s+мы\s+(.+?)\s*[.!]*$", re.I), "we", "did", "episodic", "positive"),
+        (re.compile(r"^я создал(?:а)?\s+(.+?)\s*[.!]*$", re.I), "user", "created", "episodic", "positive"),
     )
 
     @staticmethod
