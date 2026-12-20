@@ -180,6 +180,7 @@ class FileSandboxService:
         for current, dirs, files in iterator:
             self._check_stop()
             base = Path(current)
+            dirs[:] = [name for name in dirs if not self._is_reparse_point(base / name)]
             for name in sorted(dirs + files):
                 child = base / name
                 if self._is_reparse_point(child):
@@ -287,6 +288,7 @@ class FileSandboxService:
         self._audit("write", relative_path, "success", {"size_bytes": len(data), "overwritten": overwrite})
         return {"path": self._relative(path, self._root), "size_bytes": len(data), "overwritten": overwrite}
 
+    @_audit_failures
     def write_text(self, relative_path: str, content: str, *, overwrite: bool = False) -> dict[str, Any]:
         if not isinstance(content, str):
             raise FileSandboxError("Text content must be a string")
