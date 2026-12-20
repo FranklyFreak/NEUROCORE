@@ -112,8 +112,8 @@ class KnowledgeService:
         })
         return relation
 
-    def relations(self, concept_id: str | None = None) -> list[ConceptRelation]:
-        return self.store.concept_relations(concept_id)
+    def relations(self, concept_id: str | None = None, limit: int = 1000) -> list[ConceptRelation]:
+        return self.store.concept_relations(concept_id, limit)
 
     def _emit(self, event_type: str, source_id: str, message: str, data: dict[str, Any]) -> None:
         self.event_bus.publish(SystemEvent.create(event_type, source_id, message, data))
