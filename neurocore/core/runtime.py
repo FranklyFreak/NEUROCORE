@@ -29,6 +29,7 @@ from neurocore.cognition.memory_intake import MemoryCandidateQueryService, Memor
 from neurocore.agent import AgentController
 from neurocore.cognition.executive import OperationLedger, ExecutionPlanService, OutcomeEvaluator
 from neurocore.cognition.autonomy import AutonomyScheduler
+from neurocore.cognition.heartbeat import HeartbeatService
 
 
 class NeuroCore:
@@ -198,6 +199,11 @@ class NeuroCore:
             component_type="service", description="Runs opt-in bounded autonomous plans with session budgets, local safe-action policy, verified outcomes and a global stop boundary.",
             dependencies=("cognition.execution_planner", "cognition.operation_ledger", "agent.controller", "core.event_bus"),
         ),
+        ComponentDescriptor(
+            component_id="cognition.heartbeat", name="Heartbeat Service", area="Executive Function",
+            component_type="service", description="Opt-in idle monitor that starts at most one already-approved durable plan per user-idle period; never creates goals or grants permissions.",
+            dependencies=("cognition.autonomy_scheduler", "cognition.operation_ledger", "core.event_bus"),
+        ),
     )
 
     def __init__(self, data_dir: Path, embedding_model: str | None = None) -> None:
@@ -301,6 +307,7 @@ class NeuroCore:
         self.outcome_evaluator = OutcomeEvaluator(self)
         self.execution_plans = ExecutionPlanService(self, self.operation_ledger)
         self.autonomy_scheduler = AutonomyScheduler(self)
+        self.heartbeat = HeartbeatService(self)
         self.chronicle_connected = False
         self._closed = False
         self._register_initial_components()
@@ -418,6 +425,7 @@ class NeuroCore:
         if self.agent.is_busy:
             self.agent.cancel()
         self.execution_plans.cancel_proposal()
+        self.heartbeat.disable(reason="global_stop")
         self.autonomy_scheduler.request_stop()
         self.memory_intake.cancel_extraction()
         self.cognitive_cycle.request_stop()
@@ -436,6 +444,8 @@ class NeuroCore:
     def close(self) -> None:
         if self._closed:
             return
+        if not self.heartbeat.close(timeout=5.0):
+            raise RuntimeError("Heartbeat worker did not stop before Runtime shutdown")
         if not self.autonomy_scheduler.close(timeout=310.0):
             raise RuntimeError("Autonomous execution did not stop before Runtime shutdown")
         if self.operation_ledger.has_running_steps:
