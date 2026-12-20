@@ -82,6 +82,21 @@ class ConversationServiceTests(unittest.TestCase):
         self.assertEqual(self.runtime.goals.list_goals(), before_goals)
         self.assertEqual(self.runtime.tasks.list_tasks(), before_tasks)
 
+    def test_chat_includes_structured_dialogue_cues_and_audits_them(self):
+        self.runtime.conversation.send("Вчера я впервые запустил Хронику")
+        request = self.provider.requests[-1]
+        self.assertIn('"episodic_memory"', request.user_prompt)
+        self.assertIn('"вчера"', request.user_prompt)
+        events = self.runtime.store.recent_events(20)
+        completed = next(event for event in events if event["event_type"] == "conversation.turn_completed")
+        self.assertIn("understanding", completed["data"])
+        self.assertIn("episodic_memory", completed["data"]["understanding"]["categories"])
+
+    def test_input_understanding_is_registered_as_real_component(self):
+        ids = {item.component_id for item in self.runtime.registry.all()}
+        self.assertIn("cognition.input_understanding", ids)
+        self.runtime.registry.validate_dependencies()
+
     def test_chat_streams_fragments_and_includes_prior_dialogue(self):
         fragments = []
         self.runtime.conversation.send(
