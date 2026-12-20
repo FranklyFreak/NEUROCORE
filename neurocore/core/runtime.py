@@ -184,7 +184,7 @@ class NeuroCore:
         ComponentDescriptor(
             component_id="cognition.execution_planner", name="Execution Planner", area="Executive Function",
             component_type="service", description="Validates bounded multi-step plans and executes one separately approved step at a time.",
-            dependencies=("agent.controller", "cognition.operation_ledger", "cognition.outcome_evaluator", "core.event_bus"),
+            dependencies=("agent.controller", "llm.agent_proposal_service", "cognition.operation_ledger", "cognition.outcome_evaluator", "core.event_bus"),
         ),
         ComponentDescriptor(
             component_id="cognition.cycle_service", name="Cognitive Cycle Service", area="Cognition",
@@ -400,6 +400,7 @@ class NeuroCore:
             self.conversation.cancel()
         if self.agent.is_busy:
             self.agent.cancel()
+        self.execution_plans.cancel_proposal()
         self.memory_intake.cancel_extraction()
         self.cognitive_cycle.request_stop()
         if self.operation_ledger.available:
@@ -423,6 +424,8 @@ class NeuroCore:
             )
         if not self.memory_intake.close(timeout=310.0):
             raise RuntimeError("Semantic memory extraction did not stop before Runtime shutdown")
+        if not self.execution_plans.close(timeout=310.0):
+            raise RuntimeError("Plan proposal did not stop before Runtime shutdown")
         if not self.agent.close(timeout=310.0):
             raise RuntimeError("Agent proposal did not stop before Runtime shutdown")
         if not self.conversation.close(timeout=310.0):
