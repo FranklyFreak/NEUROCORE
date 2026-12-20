@@ -68,14 +68,21 @@ class InputUnderstandingService:
     _NEGATION = re.compile(r"\b(не|нет|ни|никогда|без|нельзя|not|never|no|without)\b", re.I)
     _CORRECTION_PREFIX = re.compile(r"^(?:нет[, ]+|исправление[, ]+|точнее[, ]+)", re.I)
     _CLAIM_PATTERNS = (
-        (re.compile(r"^(?:теперь\s+)?меня зовут\s+(.+?)\s*[.!]*$", re.I), "user", "name", "semantic"),
-        (re.compile(r"^(?:теперь\s+)?я живу в\s+(.+?)\s*[.!]*$", re.I), "user", "lives_in", "semantic"),
-        (re.compile(r"^раньше я жил в\s+(.+?)\s*[.!]*$", re.I), "user", "lives_in", "semantic"),
-        (re.compile(r"^(?:теперь\s+)?я работаю в\s+(.+?)\s*[.!]*$", re.I), "user", "works_at", "semantic"),
-        (re.compile(r"^(?:теперь\s+)?я работаю\s+(.+?)\s*[.!]*$", re.I), "user", "works_as", "semantic"),
-        (re.compile(r"^у меня есть\s+(.+?)\s*[.!]*$", re.I), "user", "has", "semantic"),
-        (re.compile(r"^(?:вчера|позавчера|сегодня|недавно)\s+мы\s+(.+?)\s*[.!]*$", re.I), "we", "did", "episodic"),
-        (re.compile(r"^я создал(?:а)?\s+(.+?)\s*[.!]*$", re.I), "user", "created", "episodic"),
+        (re.compile(r"^(?:теперь\\s+)?меня зовут\\s+(.+?)\\s*[.!]*$", re.I), "user", "name", "semantic", "positive"),
+        (re.compile(r"^(?:теперь\\s+)?я живу в\\s+(.+?)\\s*[.!]*$", re.I), "user", "lives_in", "semantic", "positive"),
+        (re.compile(r"^раньше я жил в\\s+(.+?)\\s*[.!]*$", re.I), "user", "lives_in", "semantic", "positive"),
+        (re.compile(r"^(?:теперь\\s+)?я работаю в\\s+(.+?)\\s*[.!]*$", re.I), "user", "works_at", "semantic", "positive"),
+        (re.compile(r"^(?:теперь\\s+)?я работаю\\s+(.+?)\\s*[.!]*$", re.I), "user", "works_as", "semantic", "positive"),
+        (re.compile(r"^у меня есть\\s+(.+?)\\s*[.!]*$", re.I), "user", "has", "semantic", "positive"),
+        (re.compile(r"^мне не нравится\\s+(.+?)\\s*[.!]*$", re.I), "user", "likes", "semantic", "negative"),
+        (re.compile(r"^я не люблю\\s+(.+?)\\s*[.!]*$", re.I), "user", "likes", "semantic", "negative"),
+        (re.compile(r"^мне нравится\\s+(.+?)\\s*[.!]*$", re.I), "user", "likes", "semantic", "positive"),
+        (re.compile(r"^я люблю\\s+(.+?)\\s*[.!]*$", re.I), "user", "likes", "semantic", "positive"),
+        (re.compile(r"^я предпочитаю\\s+(.+?)\\s*[.!]*$", re.I), "user", "prefers", "semantic", "positive"),
+        (re.compile(r"^я никогда не\\s+(.+?)\\s*[.!]*$", re.I), "user", "habit", "semantic", "negative"),
+        (re.compile(r"^я всегда\\s+(.+?)\\s*[.!]*$", re.I), "user", "habit", "semantic", "positive"),
+        (re.compile(r"^(?:вчера|позавчера|сегодня|недавно)\\s+мы\\s+(.+?)\\s*[.!]*$", re.I), "we", "did", "episodic", "positive"),
+        (re.compile(r"^я создал(?:а)?\\s+(.+?)\\s*[.!]*$", re.I), "user", "created", "episodic", "positive"),
     )
 
     @staticmethod
@@ -111,14 +118,24 @@ class InputUnderstandingService:
         else:
             confidence = max(0.35, 0.72 - 0.08 * (len(categories) - 1))
         claims: list[ExtractedClaim] = []
+        matched_claim = next(
+            ((pattern, subject, predicate, claim_type, polarity, pattern.match(claim_text))
+             for pattern, subject, predicate, claim_type, polarity in self._CLAIM_PATTERNS
+             if pattern.match(claim_text)),
+            None,
+        )
+        explicit_negative_claim = bool(
+            matched_claim and matched_claim[4] == "negative"
+            and matched_claim[3] == "semantic"
+            and "preference_or_rule" in categories
+        )
         unsafe_for_claim = (
-            question or negation
+            question or (negation and not explicit_negative_claim)
             or "hypothesis_or_opinion" in categories
             or "quotation" in categories
         )
-        if not unsafe_for_claim:
-            for pattern, subject, predicate, claim_type in self._CLAIM_PATTERNS:
-                match = pattern.match(claim_text)
+        if not unsafe_for_claim and matched_claim is not None:
+            _pattern, subject, predicate, claim_type, polarity, match = matched_claim
                 if match:
                     value = match.group(1).strip(" .,!?:;")
                     if value:
@@ -134,7 +151,7 @@ class InputUnderstandingService:
                         )
                         claims.append(ExtractedClaim(
                             subject=subject, predicate=predicate, object=value,
-                            claim_type=claim_type, polarity="positive",
+                            claim_type=claim_type, polarity=polarity,
                             temporal_marker=temporal_marker,
                             evidence_quote=normalized, confidence=0.68,
                             temporal_relation=relation,
