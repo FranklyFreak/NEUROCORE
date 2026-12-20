@@ -22,6 +22,15 @@ class WorkspaceServiceTests(unittest.TestCase):
         files = self.workspace.list_files()
         self.assertEqual([item["path"] for item in files], ["project/README.md"])
 
+    def test_workspace_scan_skips_git_and_dependency_directories(self):
+        (self.root / ".git").mkdir()
+        (self.root / ".git" / "config.py").write_text("private", encoding="utf-8")
+        (self.root / "node_modules" / "package").mkdir(parents=True)
+        (self.root / "node_modules" / "package" / "index.js").write_text("vendor", encoding="utf-8")
+        self.workspace.write_text("src/main.py", "print('ok')")
+        paths = [item["path"] for item in self.workspace.list_files()]
+        self.assertEqual(paths, ["src/main.py"])
+
     def test_existing_file_requires_explicit_overwrite(self):
         self.workspace.write_text("notes.txt", "first")
         with self.assertRaises(WorkspaceError):
