@@ -1037,6 +1037,15 @@ class SQLiteStore:
              "Persist bounded conversation history separately from cognitive memory"),
         )
 
+    def has_table(self, table_name: str) -> bool:
+        if not isinstance(table_name, str) or not table_name.replace("_", "").isalnum():
+            raise ValueError("Invalid SQLite table name")
+        with self._lock:
+            return self._connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+                (table_name,),
+            ).fetchone() is not None
+
     def append_conversation_messages(
         self, messages: list[dict[str, Any]], retention_limit: int = 20000,
     ) -> None:
