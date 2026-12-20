@@ -167,7 +167,7 @@ class HeartbeatService:
 
     def _next_approved_plan(self) -> dict[str, Any] | None:
         for plan in self.runtime.operation_ledger.list_plans(limit=100):
-            if plan.get("status") != "active":
+            if plan.get("status") not in {"draft", "active"} or plan.get("stop_requested"):
                 continue
             steps = plan.get("steps", [])
             states = {item["step_id"]: item["status"] for item in steps}
