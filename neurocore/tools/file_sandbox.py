@@ -42,7 +42,7 @@ def _audit_failures(method):
 class FileSandboxService:
     COMPONENT_ID = "tools.file_sandbox"
     MAX_FILE_BYTES = 16 * 1024 * 1024
-    MAX_READ_CHUNK_BYTES = 6000
+    MAX_READ_CHUNK_BYTES = 2400
     MAX_LIST_ITEMS = 500
     COPY_CHUNK_BYTES = 1024 * 1024
 
