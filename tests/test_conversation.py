@@ -189,6 +189,9 @@ class ConversationServiceTests(unittest.TestCase):
         self.assertEqual(len(visible), 1)
         self.assertEqual(visible[0]["candidate_id"], candidate.candidate_id)
         self.assertEqual(visible[0]["status"], "pending_review")
+        self.assertEqual(visible[0]["message_id"], candidate.message_id)
+        self.assertEqual(visible[0]["source"], candidate.source)
+        self.assertEqual(visible[0]["structured_claim"]["extraction_method"], "explicit_pattern")
 
     def test_memory_intake_is_registered_as_real_component(self):
         ids = {item.component_id for item in self.runtime.registry.all()}
