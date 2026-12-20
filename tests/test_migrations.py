@@ -333,7 +333,7 @@ class MigrationTests(unittest.TestCase):
             reopened = SQLiteStore(path)
             reopened.close()
             self.assertEqual(
-                len(list(data_dir.glob("neurocore.sqlite3.pre-migration-*.bak"))), 9
+                len(list(data_dir.glob("neurocore.sqlite3.pre-migration-*.bak"))), 10
             )
 
     def test_failed_migration_rolls_back_schema_and_version(self):
