@@ -524,6 +524,7 @@ class NeuroCore:
     def close(self) -> None:
         if self._closed:
             return
+        self.file_sandbox.request_stop()
         if not self.heartbeat.close(timeout=5.0):
             raise RuntimeError("Heartbeat worker did not stop before Runtime shutdown")
         if not self.autonomy_scheduler.close(timeout=310.0):
