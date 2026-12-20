@@ -12,7 +12,7 @@ from neurocore.core.events import SystemEvent
 
 
 class SQLiteStore:
-    SCHEMA_VERSION = 18
+    SCHEMA_VERSION = 19
 
     def __init__(self, database_path: Path) -> None:
         self.database_path = Path(database_path)
@@ -313,6 +313,7 @@ class SQLiteStore:
             16: self._migrate_15_to_16,
             17: self._migrate_16_to_17,
             18: self._migrate_17_to_18,
+            19: self._migrate_18_to_19,
         }
         row = self._connection.execute(
             "SELECT value FROM metadata WHERE key='schema_version'"
@@ -1102,6 +1103,24 @@ class SQLiteStore:
             "INSERT INTO schema_migrations(version, applied_at, description) VALUES(18, ?, ?)",
             (datetime.now(timezone.utc).isoformat(),
              "Add durable approval-gated multi-step execution plans and operation ledger"),
+        )
+
+    def _migrate_18_to_19(self) -> None:
+        """Persist explicit per-action user permissions across Runtime restarts."""
+        from datetime import datetime, timezone
+
+        self._connection.execute(
+            """CREATE TABLE agent_action_permissions (
+                action_type TEXT PRIMARY KEY,
+                enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),
+                updated_at TEXT NOT NULL,
+                actor TEXT NOT NULL
+            )"""
+        )
+        self._connection.execute(
+            "INSERT INTO schema_migrations(version, applied_at, description) VALUES(19, ?, ?)",
+            (datetime.now(timezone.utc).isoformat(),
+             "Persist explicit per-action autonomy permissions with provenance"),
         )
 
     @staticmethod
@@ -3605,6 +3624,43 @@ class SQLiteStore:
         query += " ORDER BY created_at DESC"
         with self._lock:
             return [dict(row) for row in self._connection.execute(query, params).fetchall()]
+
+    def list_agent_action_permissions(self) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._connection.execute(
+                "SELECT action_type, enabled, updated_at, actor "
+                "FROM agent_action_permissions ORDER BY action_type"
+            ).fetchall()
+        return [
+            {
+                "action_type": row["action_type"],
+                "enabled": bool(row["enabled"]),
+                "updated_at": row["updated_at"],
+                "actor": row["actor"],
+            }
+            for row in rows
+        ]
+
+    def set_agent_action_permission(
+        self, action_type: str, enabled: bool, actor: str, updated_at: str,
+    ) -> None:
+        if not isinstance(action_type, str) or not action_type.strip():
+            raise ValueError("An action type is required")
+        if not isinstance(enabled, bool):
+            raise ValueError("Permission enabled flag must be boolean")
+        if not isinstance(actor, str) or not actor.strip():
+            raise ValueError("Permission actor is required")
+        with self._lock:
+            self._connection.execute(
+                """INSERT INTO agent_action_permissions(action_type, enabled, updated_at, actor)
+                   VALUES(?, ?, ?, ?)
+                   ON CONFLICT(action_type) DO UPDATE SET
+                       enabled=excluded.enabled,
+                       updated_at=excluded.updated_at,
+                       actor=excluded.actor""",
+                (action_type, int(enabled), updated_at, actor),
+            )
+            self._connection.commit()
 
     def close(self) -> None:
         with self._lock:

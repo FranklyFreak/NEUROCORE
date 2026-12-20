@@ -71,6 +71,17 @@ class AutonomySchedulerTests(unittest.TestCase):
             "verified",
         )
 
+    def test_explicit_action_permissions_persist_across_runtime_restart(self):
+        self.runtime.agent.set_auto_allowed("task.create", True)
+        self.runtime.close()
+        self.runtime = NeuroCore(Path(self.temp.name))
+        self.assertTrue(self.runtime.agent.auto_allowed("task.create"))
+        self.assertFalse(self.runtime.agent.auto_allowed("memory.archive"))
+        self.runtime.agent.set_auto_allowed("task.create", False)
+        self.runtime.close()
+        self.runtime = NeuroCore(Path(self.temp.name))
+        self.assertFalse(self.runtime.agent.auto_allowed("task.create"))
+
     def test_active_autonomy_excludes_other_chronicle_work_and_provider_changes(self):
         self.runtime.autonomy_scheduler._state = "running"
         with self.assertRaises(RuntimeError):

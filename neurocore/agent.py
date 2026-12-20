@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
 from dataclasses import dataclass
 from threading import Event, RLock
 from uuid import uuid4
@@ -138,6 +139,15 @@ class AgentController:
         self._lock = RLock()
         self._pending: dict[str, ActionProposal] = {}
         self._auto_allowed: set[str] = set()
+        if self.runtime.store.has_table("agent_action_permissions"):
+            for permission in self.runtime.store.list_agent_action_permissions():
+                action = permission["action_type"]
+                if (
+                    permission["enabled"]
+                    and action in self.ACTIONS
+                    and action not in self.ALWAYS_CONFIRM_ACTIONS
+                ):
+                    self._auto_allowed.add(action)
         self._active = False
         self._active_request_id: str | None = None
         self._active_cancel: Event | None = None
@@ -162,6 +172,10 @@ class AgentController:
                 self._auto_allowed.add(action_type)
             else:
                 self._auto_allowed.discard(action_type)
+        self.runtime.store.set_agent_action_permission(
+            action_type, enabled, "user:desktop_interface",
+            datetime.now(timezone.utc).isoformat(),
+        )
         self.runtime.emit(
             "agent.permission_changed", self.COMPONENT_ID,
             "Пользователь изменил автономное полномочие Хроники",
@@ -169,7 +183,7 @@ class AgentController:
                 "action_type": action_type,
                 "enabled": enabled,
                 "actor": "user:desktop_interface",
-                "scope": "current_runtime_session",
+                "scope": "persistent_user_setting",
             },
         )
 
