@@ -77,10 +77,24 @@ class FeedbackService:
         with self._lock:
             return [dict(item) for item in self._records if item["message_id"] == message_id]
 
-    def summary(self) -> dict[str, int]:
+    def calibration_offset(self) -> float:
+        """Small bounded global salience correction learned from explicit ratings."""
+        with self._lock:
+            ratings = [
+                1.0 if item["rating"] == "important" else -1.0
+                for item in self._records
+                if item["rating"] in {"important", "not_important"}
+            ]
+        if not ratings:
+            return 0.0
+        # Shrink early feedback toward zero; cap influence so feedback cannot dominate cues.
+        return round(max(-0.15, min(0.15, (sum(ratings) / (len(ratings) + 5)) * 0.15)), 3)
+
+    def summary(self) -> dict[str, int | float]:
         with self._lock:
             counts = {key: 0 for key in ("important", "not_important", "accurate", "inaccurate")}
             for item in self._records:
                 counts[item["rating"]] += 1
             counts["total"] = len(self._records)
+            counts["salience_calibration_offset"] = self.calibration_offset()
             return counts
