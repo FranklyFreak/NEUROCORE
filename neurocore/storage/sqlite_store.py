@@ -1291,7 +1291,7 @@ class SQLiteStore:
                     ).fetchall()
                 ]
                 if not succeeded:
-                    plan_status = "failed"
+                    plan_status = "paused"
                 elif all(value == "succeeded" for value in states):
                     plan_status = "completed"
                 elif plan["stop_requested"]:
@@ -1327,6 +1327,33 @@ class SQLiteStore:
                 self._connection.execute(
                     "UPDATE execution_plans SET stop_requested=1,status=?,updated_at=? WHERE plan_id=?",
                     (status, occurred_at, plan_id),
+                )
+                self._connection.commit()
+            except Exception:
+                self._connection.rollback()
+                raise
+        return self.get_execution_plan(plan_id)
+
+    def resume_execution_plan(self, plan_id: str, occurred_at: str) -> dict[str, Any]:
+        with self._lock:
+            self._connection.execute("BEGIN IMMEDIATE")
+            try:
+                plan = self._connection.execute(
+                    "SELECT status FROM execution_plans WHERE plan_id=?", (plan_id,)
+                ).fetchone()
+                if plan is None:
+                    raise KeyError(plan_id)
+                if plan["status"] != "paused":
+                    raise ValueError("Only a paused plan can be resumed")
+                unresolved = self._connection.execute(
+                    "SELECT 1 FROM execution_plan_steps WHERE plan_id=? AND status IN ('running','interrupted')",
+                    (plan_id,),
+                ).fetchone()
+                if unresolved:
+                    raise ValueError("Resolve interrupted or running steps before resuming")
+                self._connection.execute(
+                    "UPDATE execution_plans SET status='active',stop_requested=0,updated_at=? WHERE plan_id=?",
+                    (occurred_at, plan_id),
                 )
                 self._connection.commit()
             except Exception:
