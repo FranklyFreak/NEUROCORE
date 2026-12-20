@@ -285,6 +285,7 @@ class KnowledgeTests(unittest.TestCase):
         self.runtime.close()
         connection = sqlite3.connect(data_dir / "neurocore.sqlite3")
         connection.execute("DROP TABLE IF EXISTS memory_embeddings")
+        connection.execute("DROP TABLE IF EXISTS conversation_messages")
         connection.execute("DROP TABLE IF EXISTS dialogue_memory_candidates")
         _downgrade_memory_associations_to_pre_b0(connection)
         connection.execute("UPDATE metadata SET value='4' WHERE key='schema_version'")
@@ -296,13 +297,14 @@ class KnowledgeTests(unittest.TestCase):
         ).fetchone())
         self.assertEqual(self.runtime.store._connection.execute(
             "SELECT value FROM metadata WHERE key='schema_version'"
-        ).fetchone()[0], "16")
+        ).fetchone()[0], "17")
 
     def test_v5_database_upgrade_adds_consolidation_tables_without_changing_memory(self) -> None:
         memory = self.runtime.memory.create("semantic", "Сохранённое знание до обновления", "test:user")
         data_dir = self.data_dir
         self.runtime.close()
         connection = sqlite3.connect(data_dir / "neurocore.sqlite3")
+        connection.execute("DROP TABLE IF EXISTS conversation_messages")
         connection.execute("DROP TABLE IF EXISTS dialogue_memory_candidates")
         _downgrade_memory_associations_to_pre_b0(connection)
         connection.execute("UPDATE metadata SET value='5' WHERE key='schema_version'")
@@ -315,7 +317,7 @@ class KnowledgeTests(unittest.TestCase):
             ).fetchone())
         self.assertEqual(self.runtime.store._connection.execute(
             "SELECT value FROM metadata WHERE key='schema_version'"
-        ).fetchone()[0], "16")
+        ).fetchone()[0], "17")
 
     def test_v3_database_upgrade_preserves_memories_and_associations(self) -> None:
         first = self.runtime.memory.create("episodic", "Создал запись", "test:user")
@@ -335,7 +337,7 @@ class KnowledgeTests(unittest.TestCase):
         self.assertEqual(len(self.runtime.memory.links(first.memory_id)), 1)
         self.assertEqual(self.runtime.store._connection.execute(
             "SELECT value FROM metadata WHERE key='schema_version'"
-        ).fetchone()[0], "16")
+        ).fetchone()[0], "17")
         self.assertIsNotNone(self.runtime.store._connection.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='memory_embeddings'"
         ).fetchone())
