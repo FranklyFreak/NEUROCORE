@@ -75,8 +75,10 @@ class MemoryRetentionService:
     ) -> dict[str, Any]:
         if not isinstance(memory_ids, list) or not 1 <= len(memory_ids) <= 500:
             raise ValueError("Provide 1..500 explicit memory IDs")
-        if len(set(memory_ids)) != len(memory_ids) or any(not isinstance(x, str) or not x for x in memory_ids):
-            raise ValueError("Memory IDs must be unique non-empty strings")
+        if any(not isinstance(x, str) or not x.strip() for x in memory_ids):
+            raise ValueError("Memory IDs must be non-empty strings")
+        if len(set(memory_ids)) != len(memory_ids):
+            raise ValueError("Memory IDs must be unique")
         preview = self.preview(
             older_than_days=older_than_days,
             importance_below=importance_below,
