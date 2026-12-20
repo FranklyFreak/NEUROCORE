@@ -25,12 +25,47 @@ class WorkspaceService:
     })
     BLOCKED_SUFFIXES = frozenset({".pem", ".key", ".p12", ".pfx", ".crt"})
 
-    def __init__(self, root: Path) -> None:
-        self._root = Path(root).expanduser().resolve()
+    def __init__(self, root: Path, *, config_path: Path | None = None) -> None:
+        self._default_root = Path(root).expanduser().resolve()
+        self._config_path = Path(config_path).expanduser().resolve() if config_path else None
+        self._root = self._load_root()
         self._root.mkdir(parents=True, exist_ok=True)
+
+    def _load_root(self) -> Path:
+        if self._config_path is None or not self._config_path.is_file():
+            return self._default_root
+        try:
+            configured = self._config_path.read_text(encoding="utf-8").strip()
+            candidate = Path(configured).expanduser().resolve()
+            if candidate.is_dir() and candidate != Path(candidate.anchor):
+                return candidate
+        except (OSError, UnicodeError, ValueError):
+            pass
+        return self._default_root
 
     @property
     def root(self) -> Path:
+        return self._root
+
+    def configure_root(self, root: Path) -> Path:
+        candidate = Path(root).expanduser().resolve()
+        if not candidate.exists() or not candidate.is_dir():
+            raise WorkspaceError("Selected workspace root must be an existing directory")
+        if candidate == Path(candidate.anchor):
+            raise WorkspaceError("A filesystem root cannot be used as the workspace")
+        if self._config_path is not None:
+            self._config_path.parent.mkdir(parents=True, exist_ok=True)
+            temporary = self._config_path.with_name(self._config_path.name + ".tmp")
+            try:
+                temporary.write_text(str(candidate) + "\\n", encoding="utf-8")
+                os.replace(temporary, self._config_path)
+            except OSError as exc:
+                try:
+                    temporary.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                raise WorkspaceError(f"Could not persist workspace root: {exc}") from exc
+        self._root = candidate
         return self._root
 
     def _resolve(self, relative_path: str, *, allow_root: bool = False) -> Path:
