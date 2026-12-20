@@ -471,13 +471,18 @@ class AgentController:
             raise AgentPolicyError("Chronicle did not return a valid JSON action proposal") from exc
         proposal = self._validate_proposal(raw)
         if proposal.action_type == "none":
+            if allow_none:
+                self.runtime.emit(
+                    "agent.routing_no_action", self.COMPONENT_ID,
+                    "Для сообщения не требуется инструментальное действие",
+                    {"intent": proposal.intent, "rationale": proposal.rationale},
+                )
+                return None
             self.runtime.emit(
                 "agent.proposal_declined", self.COMPONENT_ID,
                 "Хроника не предложила действие",
                 {"intent": proposal.intent, "rationale": proposal.rationale},
             )
-            if allow_none:
-                return None
             raise AgentPolicyError(proposal.rationale or "No safe action was proposed")
         with self._lock:
             while len(self._pending) >= 20:
