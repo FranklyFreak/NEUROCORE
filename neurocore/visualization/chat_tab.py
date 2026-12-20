@@ -73,7 +73,7 @@ class _PlanProposalWorker(QRunnable):
 
     def run(self) -> None:
         try:
-            self.signals.finished.emit(self.runtime.agent.propose_plan(self.intent))
+            self.signals.finished.emit(self.runtime.execution_plans.propose_with_chronicle(self.intent))
         except Exception as exc:
             self.signals.failed.emit(f"{type(exc).__name__}: {exc}")
 
@@ -730,8 +730,10 @@ class ChronicleChatTab(QWidget):
         if not self._busy:
             return
         self.status.setText("Запрошена остановка ответа Хроники…")
-        if self._active_kind in {"proposal", "plan_proposal"}:
+        if self._active_kind == "proposal":
             self.runtime.agent.cancel()
+        elif self._active_kind == "plan_proposal":
+            self.runtime.execution_plans.cancel_proposal()
         elif self._active_kind == "claim_extraction":
             self.runtime.memory_intake.cancel_extraction()
         elif self._active_kind == "plan_step":
@@ -772,8 +774,10 @@ class ChronicleChatTab(QWidget):
 
     def shutdown(self) -> bool:
         if self._busy:
-            if self._active_kind in {"proposal", "plan_proposal"}:
+            if self._active_kind == "proposal":
                 self.runtime.agent.cancel()
+            elif self._active_kind == "plan_proposal":
+                self.runtime.execution_plans.cancel_proposal()
             elif self._active_kind == "claim_extraction":
                 self.runtime.memory_intake.cancel_extraction()
             elif self._active_kind == "plan_step":
