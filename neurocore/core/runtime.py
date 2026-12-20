@@ -35,6 +35,7 @@ from neurocore.cognition.appraisal import AppraisalService
 from neurocore.tools.json_parser import JSONParser
 from neurocore.tools.system_info import SystemInfoService
 from neurocore.tools.workspace import WorkspaceService
+from neurocore.tools.project_backup import ProjectBackupService
 
 
 class NeuroCore:
@@ -231,6 +232,10 @@ class NeuroCore:
             component_id="tools.workspace", name="Scoped Workspace", area="Agent Capabilities",
             component_type="service", description="Reads, lists and writes allowlisted UTF-8 text files only inside a dedicated workspace; no shell or code execution.",
         ),
+        ComponentDescriptor(
+            component_id="tools.project_backup", name="Project Backup", area="Agent Capabilities",
+            component_type="service", description="Creates and verifies ZIP backups only for user-registered project directories, excluding secrets and generated dependencies.",
+        ),
     )
 
     def __init__(self, data_dir: Path, embedding_model: str | None = None) -> None:
@@ -247,6 +252,7 @@ class NeuroCore:
             self.data_dir / "workspace",
             config_path=self.data_dir / "workspace_root.txt",
         )
+        self.project_backups = ProjectBackupService(self.data_dir)
         self.graph = GraphService(self.registry, self.store)
         self.memory = MemoryService(self.store, self.event_bus)
         self.memory_graph = MemoryGraphService(self.memory)
