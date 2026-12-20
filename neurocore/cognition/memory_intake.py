@@ -60,6 +60,9 @@ class MemoryIntakeService:
         self._lock = RLock()
         self._active_request_id: str | None = None
         self._active_cancel: Event | None = None
+        self._idle = Event()
+        self._idle.set()
+        self._closed = False
 
     @staticmethod
     def _normalize(value: str) -> str:
@@ -104,10 +107,13 @@ class MemoryIntakeService:
         request_id = str(uuid4())
         cancel_event = Event()
         with self._lock:
+            if self._closed:
+                raise RuntimeError("Memory intake service is closed")
             if self._active_request_id is not None:
                 raise RuntimeError("A semantic memory extraction is already running")
             self._active_request_id = request_id
             self._active_cancel = cancel_event
+            self._idle.clear()
         try:
             prompt = (
                 "Извлеки только явно выраженные утверждения из исходного сообщения пользователя. "
@@ -227,6 +233,18 @@ class MemoryIntakeService:
                 if self._active_request_id == request_id:
                     self._active_request_id = None
                     self._active_cancel = None
+                    self._idle.set()
+
+    @property
+    def is_busy(self) -> bool:
+        with self._lock:
+            return self._active_request_id is not None
+
+    def close(self, timeout: float = 310.0) -> bool:
+        with self._lock:
+            self._closed = True
+        self.cancel_extraction()
+        return self._idle.wait(max(0.0, timeout))
 
     def cancel_extraction(self) -> None:
         with self._lock:
