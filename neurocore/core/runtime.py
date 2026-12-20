@@ -28,6 +28,7 @@ from neurocore.cognition.understanding import InputUnderstandingService
 from neurocore.cognition.memory_intake import MemoryCandidateQueryService, MemoryIntakeService
 from neurocore.agent import AgentController
 from neurocore.cognition.executive import OperationLedger, ExecutionPlanService, OutcomeEvaluator
+from neurocore.cognition.autonomy import AutonomyScheduler
 
 
 class NeuroCore:
@@ -192,6 +193,11 @@ class NeuroCore:
             component_type="service", description="Runs bounded explicit reflection cycles; scheduler is stopped until explicit start.",
             dependencies=("llm.llm_service", "core.event_bus"),
         ),
+        ComponentDescriptor(
+            component_id="cognition.autonomy_scheduler", name="Autonomy Scheduler", area="Executive Function",
+            component_type="service", description="Runs opt-in bounded autonomous plans with session budgets, local safe-action policy, verified outcomes and a global stop boundary.",
+            dependencies=("cognition.execution_planner", "cognition.operation_ledger", "agent.controller", "core.event_bus"),
+        ),
     )
 
     def __init__(self, data_dir: Path, embedding_model: str | None = None) -> None:
@@ -294,6 +300,7 @@ class NeuroCore:
         self.operation_ledger = OperationLedger(self)
         self.outcome_evaluator = OutcomeEvaluator(self)
         self.execution_plans = ExecutionPlanService(self, self.operation_ledger)
+        self.autonomy_scheduler = AutonomyScheduler(self)
         self.chronicle_connected = False
         self._closed = False
         self._register_initial_components()
@@ -409,6 +416,7 @@ class NeuroCore:
         if self.agent.is_busy:
             self.agent.cancel()
         self.execution_plans.cancel_proposal()
+        self.autonomy_scheduler.request_stop()
         self.memory_intake.cancel_extraction()
         self.cognitive_cycle.request_stop()
         if self.operation_ledger.available:
@@ -426,6 +434,8 @@ class NeuroCore:
     def close(self) -> None:
         if self._closed:
             return
+        if not self.autonomy_scheduler.close(timeout=310.0):
+            raise RuntimeError("Autonomous execution did not stop before Runtime shutdown")
         if self.operation_ledger.has_running_steps:
             raise RuntimeError(
                 "A plan step is still executing. Request stop and wait for its checkpoint before closing Runtime."

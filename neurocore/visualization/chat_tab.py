@@ -1,7 +1,7 @@
 """Embedded streaming chat UI for the local Chronicle model."""
 from __future__ import annotations
 
-from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal
+from PySide6.QtCore import QObject, QRunnable, QThreadPool, QTimer, Signal
 from PySide6.QtWidgets import (
     QCheckBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QMessageBox, QPlainTextEdit, QPushButton,
     QVBoxLayout, QWidget, QScrollArea, QInputDialog,
@@ -110,6 +110,10 @@ class ChronicleChatTab(QWidget):
         self._restore_active_plan()
         self._render_history()
         self._update_controls()
+        self._autonomy_timer = QTimer(self)
+        self._autonomy_timer.setInterval(500)
+        self._autonomy_timer.timeout.connect(self._refresh_autonomy_state)
+        self._autonomy_timer.start()
 
     def _restore_active_plan(self) -> None:
         if not self.runtime.operation_ledger.available:
@@ -185,6 +189,9 @@ class ChronicleChatTab(QWidget):
         self.candidates_button = QPushButton("Кандидаты памяти")
         self.extract_claims_button = QPushButton("Извлечь утверждения")
         self.plan_button = QPushButton("Предложить план")
+        self.start_autonomy_button = QPushButton("Начать автономную работу")
+        self.resume_autonomy_button = QPushButton("Возобновить автономию")
+        self.stop_autonomy_button = QPushButton("Стоп автономии")
         self.continue_plan_button = QPushButton("Продолжить план")
         self.cancel_plan_button = QPushButton("Отменить план")
         self.reconcile_button = QPushButton("Сверить прерванный шаг")
@@ -196,6 +203,9 @@ class ChronicleChatTab(QWidget):
         controls.addWidget(self.candidates_button)
         controls.addWidget(self.extract_claims_button)
         controls.addWidget(self.plan_button)
+        controls.addWidget(self.start_autonomy_button)
+        controls.addWidget(self.resume_autonomy_button)
+        controls.addWidget(self.stop_autonomy_button)
         controls.addWidget(self.continue_plan_button)
         controls.addWidget(self.cancel_plan_button)
         controls.addWidget(self.reconcile_button)
@@ -209,6 +219,9 @@ class ChronicleChatTab(QWidget):
         self.candidates_button.clicked.connect(self.review_memory_candidates)
         self.extract_claims_button.clicked.connect(self.extract_claims)
         self.plan_button.clicked.connect(self.propose_plan)
+        self.start_autonomy_button.clicked.connect(self.start_autonomy)
+        self.resume_autonomy_button.clicked.connect(self.resume_autonomy)
+        self.stop_autonomy_button.clicked.connect(self.stop_autonomy)
         self.continue_plan_button.clicked.connect(self.continue_plan)
         self.cancel_plan_button.clicked.connect(self.cancel_plan)
         self.reconcile_button.clicked.connect(self.reconcile_interrupted)
@@ -218,8 +231,70 @@ class ChronicleChatTab(QWidget):
         self.propose_button.setEnabled(False)
         self.autonomous_button.setEnabled(False)
         self.continue_plan_button.setEnabled(False)
+        self.start_autonomy_button.setEnabled(False)
+        self.resume_autonomy_button.setEnabled(False)
+        self.stop_autonomy_button.setEnabled(False)
         self.cancel_plan_button.setEnabled(False)
         self.reconcile_button.setEnabled(False)
+
+    def start_autonomy(self) -> None:
+        if self._busy or self.runtime.autonomy_scheduler.is_active:
+            return
+        intent = self.input.toPlainText().strip()
+        if not intent:
+            self.status.setText("Опиши цель или работу, которую Хроника должна выполнить автономно.")
+            return
+        try:
+            session_id = self.runtime.autonomy_scheduler.start(intent)
+            self.input.clear()
+            self.status.setText(
+                f"Автономная сессия запущена · {session_id}. "
+                "Хроника подготовит план и выполнит только разрешённые действия с проверяемым результатом."
+            )
+            self._update_controls()
+        except Exception as exc:
+            self.status.setText(f"Не удалось запустить автономную сессию: {type(exc).__name__}: {exc}")
+
+    def resume_autonomy(self) -> None:
+        if self._busy or self.runtime.autonomy_scheduler.is_active or not self._active_plan_id:
+            return
+        try:
+            session_id = self.runtime.autonomy_scheduler.resume(self._active_plan_id)
+            self.status.setText(f"Автономное выполнение возобновлено · {session_id}.")
+            self._update_controls()
+        except Exception as exc:
+            self.status.setText(f"Не удалось возобновить автономию: {type(exc).__name__}: {exc}")
+
+    def stop_autonomy(self) -> None:
+        self.runtime.autonomy_scheduler.request_stop()
+        self.status.setText("Остановка автономной работы запрошена; текущее действие завершится до остановки.")
+        self._update_controls()
+
+    def _refresh_autonomy_state(self) -> None:
+        snapshot = self.runtime.autonomy_scheduler.snapshot()
+        if snapshot.get("plan_id"):
+            self._active_plan_id = snapshot["plan_id"]
+        state = snapshot.get("state")
+        if state in {"starting", "running", "stopping"} and not self._busy:
+            self.status.setText(
+                f"Автономная работа: {state} · шагов выполнено "
+                f"{snapshot['steps_executed']}/{snapshot['max_steps']} · "
+                f"{snapshot['elapsed_seconds']:.0f}/{snapshot['max_session_seconds']:.0f} сек."
+            )
+        elif state == "paused" and snapshot.get("pause_reason") and not self._busy:
+            self.status.setText(
+                f"Автономная работа приостановлена: {snapshot['pause_reason']}. "
+                "Проверь разрешения действий или подтверди требующий согласия шаг."
+            )
+        elif state == "completed" and not self._busy:
+            self.status.setText(
+                f"Автономная работа завершена. Проверенных шагов: {snapshot['steps_executed']}."
+            )
+        elif state == "failed" and not self._busy:
+            self.status.setText(f"Автономная работа завершилась ошибкой: {snapshot.get('last_error') or 'неизвестная ошибка'}")
+        elif state == "stopped" and snapshot.get("pause_reason") == "user_stop" and not self._busy:
+            self.status.setText("Автономная работа остановлена.")
+        self._update_controls()
 
     def _render_history(self) -> None:
         lines = []
@@ -730,6 +805,14 @@ class ChronicleChatTab(QWidget):
         self.propose_button.setEnabled(self.runtime.chronicle_connected and not self._busy)
         self.autonomous_button.setEnabled(self.runtime.chronicle_connected and not self._busy)
         self.plan_button.setEnabled(self.runtime.chronicle_connected and not self._busy)
+        autonomy_active = self.runtime.autonomy_scheduler.is_active
+        self.start_autonomy_button.setEnabled(self.runtime.chronicle_connected and not self._busy and not autonomy_active)
+        self.resume_autonomy_button.setEnabled(
+            self.runtime.chronicle_connected and not self._busy and not autonomy_active
+            and bool(self._active_plan_id)
+            and self.runtime.autonomy_scheduler.snapshot()["state"] in {"paused", "stopped"}
+        )
+        self.stop_autonomy_button.setEnabled(autonomy_active)
         self.extract_claims_button.setEnabled(self.runtime.chronicle_connected and not self._busy)
         plan = self.runtime.operation_ledger.get_plan(self._active_plan_id) if self._active_plan_id and self.runtime.operation_ledger.available else None
         self.continue_plan_button.setEnabled(bool(plan and plan["status"] in {"draft", "active", "paused"} and not self._busy))
@@ -785,6 +868,7 @@ class ChronicleChatTab(QWidget):
                 self.status.setText("Хроника отключена. Подключи её на вкладке «Когнитивный цикл».")
 
     def shutdown(self) -> bool:
+        self.runtime.autonomy_scheduler.request_stop()
         if self._busy:
             if self._active_kind == "proposal":
                 self.runtime.agent.cancel()
