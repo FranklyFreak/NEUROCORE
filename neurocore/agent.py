@@ -382,7 +382,7 @@ class AgentController:
                 raise AgentPolicyError("Proposal is missing, expired or already consumed")
             if proposal.action_type not in self.READ_ONLY_ACTIONS:
                 raise AgentPolicyError("This capability is not classified as read-only")
-        return self.execute(proposal_id, approved=True)
+        return self.execute(proposal_id, approved=True, automatic_read_only=True)
 
     def propose(self, user_intent: str) -> ActionProposal:
         with self._lock:
@@ -695,11 +695,16 @@ class AgentController:
             if args["decision"] not in {"accepted", "rejected", "deferred"}:
                 raise AgentPolicyError("Unsupported dialogue memory review decision")
 
-    def execute(self, proposal_id: str, *, approved: bool, operation_id: str | None = None) -> object:
+    def execute(
+        self, proposal_id: str, *, approved: bool, operation_id: str | None = None,
+        automatic_read_only: bool = False,
+    ) -> object:
         with self._lock:
             proposal = self._pending.get(proposal_id)
             if proposal is None:
                 raise AgentPolicyError("Proposal is missing, expired or already consumed")
+            if automatic_read_only and proposal.action_type not in self.READ_ONLY_ACTIONS:
+                raise AgentPolicyError("Automatic execution is restricted to read-only capabilities")
             if not approved and (
                 proposal.action_type in self.ALWAYS_CONFIRM_ACTIONS
                 or proposal.action_type not in self._auto_allowed
@@ -715,10 +720,14 @@ class AgentController:
         operation_id = operation_id or str(uuid4())
         self.runtime.emit(
             "agent.action_execution_started", self.COMPONENT_ID,
-            "Пользователь подтвердил действие Хроники",
+            (
+                "Автоматически запущено read-only действие Хроники"
+                if automatic_read_only else "Пользователь подтвердил действие Хроники"
+            ),
             {
                 "proposal_id": proposal_id, "operation_id": operation_id,
                 "action_type": proposal.action_type, "source": self.SOURCE,
+                "approval_mode": "read_only_auto" if automatic_read_only else "user_confirmation_or_opt_in",
             },
         )
         try:
