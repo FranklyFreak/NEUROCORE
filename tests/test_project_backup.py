@@ -78,6 +78,18 @@ class ProjectBackupServiceTests(unittest.TestCase):
         temporary.replace(backup_path)
         self.assertEqual(self.service.verify_backup(result["backup_name"])["status"], "failed")
 
+    def test_restore_verified_backup_into_new_directory(self):
+        (self.project / "src").mkdir()
+        (self.project / "src" / "main.py").write_text("print('restored')", encoding="utf-8")
+        self.service.register_project("demo", self.project)
+        result = self.service.backup_project("demo")
+        destination = self.base / "restored-project"
+        restored = self.service.restore_backup(result["backup_name"], destination)
+        self.assertEqual(restored["status"], "restored")
+        self.assertEqual((destination / "src" / "main.py").read_text(encoding="utf-8"), "print('restored')")
+        with self.assertRaises(ProjectBackupError):
+            self.service.restore_backup(result["backup_name"], destination)
+
     def test_backup_verification_rejects_path_arguments(self):
         self.service.register_project("demo", self.project)
         result = self.service.backup_project("demo")
