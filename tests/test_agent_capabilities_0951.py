@@ -165,7 +165,7 @@ class ChronicleCapabilities0951Tests(unittest.TestCase):
         data = snapshot.to_dict()
         self.assertEqual(data["system_identity"]["platform"], "NEUROCORE")
         self.assertEqual(data["system_identity"]["agent_name"], "Хроника")
-        self.assertEqual(data["system_identity"]["platform_version"], "0.9.5.1")
+        self.assertEqual(data["system_identity"]["platform_version"], "0.9.5.2")
         self.assertIn("registered_components", data["system_state"])
         component_ids = {
             item["component_id"] for item in data["system_state"]["registered_components"]

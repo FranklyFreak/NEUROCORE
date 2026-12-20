@@ -106,7 +106,9 @@ class InputUnderstandingService:
         folded = normalized.casefold()
         temporal = tuple(marker for marker in self._TEMPORAL if marker in folded)
         question = "question" in categories
-        negation = bool(self._NEGATION.search(normalized))
+        correction_prefix = "correction" in detected
+        negation_text = self._CORRECTION_PREFIX.sub("", normalized, count=1) if correction_prefix else normalized
+        negation = bool(self._NEGATION.search(negation_text))
         if not categories:
             confidence = 0.2
         elif len(categories) == 1:
@@ -117,7 +119,7 @@ class InputUnderstandingService:
         # Parse independently bounded sentences: one question or hypothesis must
         # not suppress a separate explicit factual statement in the same message.
         segments = [
-            part.strip() for part in re.split(r"(?<=[.!?])\\s+", normalized)
+            part.strip() for part in re.split(r"(?<=[.!?])\s+", normalized)
             if part.strip()
         ] or [normalized]
         claims: list[ExtractedClaim] = []
