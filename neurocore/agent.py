@@ -50,12 +50,12 @@ class AgentController:
         "consolidation.extract_candidates", "consolidation.analyze_candidates",
         "consolidation.review_candidate", "memory_intake.review_candidate",
         "system.info", "system.time", "json.parse", "workspace.list", "workspace.read", "workspace.write",
-        "file.list", "file.stat", "file.read", "file.write", "file.mkdir", "file.delete", "file.copy", "file.move", "file.rename",
+        "file.list", "file.stat", "file.read", "file.write", "file.write_text", "file.mkdir", "file.delete", "file.copy", "file.move", "file.rename",
         "backup.list", "backup.verify", "backup.create", "sandbox.execute",
         "feedback.record", "memory.retention.preview", "memory.retention.archive",
     }
     ALWAYS_CONFIRM_ACTIONS = {
-        "workspace.write", "file.write", "file.mkdir", "file.delete", "file.copy", "file.move", "file.rename",
+        "workspace.write", "file.write", "file.write_text", "file.mkdir", "file.delete", "file.copy", "file.move", "file.rename",
         "backup.create", "sandbox.execute", "feedback.record", "memory.retention.archive",
         "goal.update", "goal.transition",
         "task.transition", "task.assign_goal", "task.unassign_goal",
@@ -116,6 +116,7 @@ class AgentController:
         "file.stat": {"path": "relative sandbox path"},
         "file.read": {"path": "relative sandbox file; result is base64"},
         "file.write": {"path": "relative sandbox path", "content_base64": "base64 bytes", "overwrite": "boolean?"},
+        "file.write_text": {"path": "relative sandbox path", "content": "UTF-8 text", "overwrite": "boolean?"},
         "file.mkdir": {"path": "relative sandbox directory", "parents": "boolean?"},
         "file.delete": {"path": "relative sandbox path", "recursive": "boolean?"},
         "file.copy": {"source": "relative source path", "destination": "relative destination path", "overwrite": "boolean?"},
@@ -172,6 +173,7 @@ class AgentController:
         "file.stat": "Получать свойства файла или папки в файловой песочнице",
         "file.read": "Читать файлы любого типа из файловой песочницы",
         "file.write": "Создавать и изменять файлы любого типа в файловой песочнице",
+        "file.write_text": "Создавать и изменять текстовые файлы в файловой песочнице",
         "file.mkdir": "Создавать папки в файловой песочнице",
         "file.delete": "Удалять файлы и папки в файловой песочнице",
         "file.copy": "Копировать файлы и папки внутри файловой песочницы",
@@ -560,6 +562,7 @@ class AgentController:
             "file.stat": ({"path"}, {"path"}),
             "file.read": ({"path"}, {"path"}),
             "file.write": ({"path", "content_base64", "overwrite"}, {"path", "content_base64"}),
+            "file.write_text": ({"path", "content", "overwrite"}, {"path", "content"}),
             "file.mkdir": ({"path", "parents"}, {"path"}),
             "file.delete": ({"path", "recursive"}, {"path"}),
             "file.copy": ({"source", "destination", "overwrite"}, {"source", "destination"}),
@@ -929,6 +932,10 @@ class AgentController:
                 elif proposal.action_type == "file.write":
                     result = self.runtime.file_sandbox.write(
                         args["path"], args["content_base64"], overwrite=args.get("overwrite", False),
+                    )
+                elif proposal.action_type == "file.write_text":
+                    result = self.runtime.file_sandbox.write_text(
+                        args["path"], args["content"], overwrite=args.get("overwrite", False),
                     )
                 elif proposal.action_type == "file.mkdir":
                     result = self.runtime.file_sandbox.mkdir(
