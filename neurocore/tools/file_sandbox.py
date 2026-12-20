@@ -119,6 +119,15 @@ class FileSandboxService:
         parts = normalized.split("/")
         if any(part in {"", ".", ".."} for part in parts):
             raise FileSandboxError("Empty, dot and parent-traversal path segments are forbidden")
+        for part in parts:
+            folded = part.casefold()
+            if (
+                ":" in part or any(char in part for char in '<>"|?*')
+                or part.endswith((" ", "."))
+                or folded.split(".")[0] in {"con", "prn", "aux", "nul"}
+                or any(folded.split(".")[0] == f"{prefix}{number}" for prefix in ("com", "lpt") for number in range(1, 10))
+            ):
+                raise FileSandboxError("Path contains a Windows-reserved or unsafe filename segment")
         candidate = self._root.joinpath(*parts)
         current = self._root
         for part in parts:
@@ -225,10 +234,23 @@ class FileSandboxService:
         result = {
             "path": self._relative(path, self._root),
             "size_bytes": len(data),
-            "encoding": "base64",
-            "content_base64": base64.b64encode(data).decode("ascii"),
         }
-        self._audit("read", relative_path, "success", {"size_bytes": len(data)})
+        try:
+            decoded = data.decode("utf-8")
+        except UnicodeDecodeError:
+            result.update({
+                "encoding": "base64",
+                "content_base64": base64.b64encode(data).decode("ascii"),
+                "is_binary": True,
+            })
+        else:
+            result.update({
+                "encoding": "utf-8",
+                "content_text": decoded[:12000],
+                "truncated": len(decoded) > 12000,
+                "is_binary": False,
+            })
+        self._audit("read", relative_path, "success", {"size_bytes": len(data), "is_binary": result["is_binary"]})
         return result
 
     @_audit_failures
@@ -264,6 +286,12 @@ class FileSandboxService:
             raise
         self._audit("write", relative_path, "success", {"size_bytes": len(data), "overwritten": overwrite})
         return {"path": self._relative(path, self._root), "size_bytes": len(data), "overwritten": overwrite}
+
+    def write_text(self, relative_path: str, content: str, *, overwrite: bool = False) -> dict[str, Any]:
+        if not isinstance(content, str):
+            raise FileSandboxError("Text content must be a string")
+        encoded = base64.b64encode(content.encode("utf-8")).decode("ascii")
+        return self.write(relative_path, encoded, overwrite=overwrite)
 
     @_audit_failures
     def mkdir(self, relative_path: str, *, parents: bool = False) -> dict[str, Any]:
