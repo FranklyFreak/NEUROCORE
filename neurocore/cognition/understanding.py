@@ -82,6 +82,7 @@ class InputUnderstandingService:
         (re.compile(r"^я никогда не\s+(.+?)\s*[.!]*$", re.I), "user", "habit", "semantic", "negative"),
         (re.compile(r"^я всегда\s+(.+?)\s*[.!]*$", re.I), "user", "habit", "semantic", "positive"),
         (re.compile(r"^(?:вчера|позавчера|сегодня|недавно)\s+мы\s+(.+?)\s*[.!]*$", re.I), "we", "did", "episodic", "positive"),
+        (re.compile(r"^я тебя создал(?:а)?\s*[.!]*$", re.I), "user", "created", "semantic", "positive"),
         (re.compile(r"^я создал(?:а)?\s+(.+?)\s*[.!]*$", re.I), "user", "created", "semantic", "positive"),
     )
 
