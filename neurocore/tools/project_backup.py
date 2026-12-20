@@ -366,6 +366,8 @@ class ProjectBackupService:
     def list_backups(self, project: str | None = None) -> list[dict[str, Any]]:
         result = []
         for path in sorted(self.backup_dir.glob("*.zip"), key=lambda item: item.name, reverse=True):
+            if path.is_symlink() or not path.is_file():
+                continue
             if project and not path.name.startswith(project + "-"):
                 continue
             result.append({
