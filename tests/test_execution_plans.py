@@ -2,6 +2,10 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+import json
+from datetime import datetime, timezone
+
+from neurocore.llm.contracts import LLMResponse
 
 from neurocore.core.runtime import NeuroCore
 from neurocore.cognition.executive import PlanPolicyError
@@ -140,6 +144,43 @@ class ExecutionPlanTests(unittest.TestCase):
         self.assertIn("cognition.execution_planner", ids)
         self.runtime.registry.validate_dependencies()
 
+
+
+    def test_chronicle_can_propose_a_plan_but_cannot_execute_it(self):
+        class PlanProvider:
+            def generate(self, request):
+                payload = {
+                    "intent": "Создать задачу",
+                    "rationale": "Пользователь явно попросил подготовить задачу.",
+                    "expected_outcome": "Появится одна задача.",
+                    "steps": [{
+                        "action_type": "task.create",
+                        "arguments": {"title": "Подготовить отчёт"},
+                        "intent": "Создать задачу",
+                        "rationale": "Это прямое действие из запроса.",
+                        "expected_effect": "В списке появится задача.",
+                        "risk": "low",
+                    }],
+                }
+                return LLMResponse(
+                    request.request_id, json.dumps(payload, ensure_ascii=False),
+                    "test-provider", "test-model",
+                    datetime.now(timezone.utc).isoformat(), 1, 0,
+                )
+
+            def health(self):
+                from neurocore.llm.contracts import ProviderHealth
+                return ProviderHealth(True, "test-provider", "test-model")
+
+            def cancel(self, request_id):
+                return None
+
+        self.runtime.agent_llm.provider = PlanProvider()
+        plan = self.runtime.agent.propose_plan("Подготовь план создания задачи")
+        self.assertEqual(plan["status"], "draft")
+        self.assertEqual(plan["steps"][0]["status"], "awaiting_approval")
+        self.assertEqual(self.runtime.tasks.list_tasks(), [])
+        self.assertEqual(self.runtime.operation_ledger.get_plan(plan["plan_id"])["plan_id"], plan["plan_id"])
 
 if __name__ == "__main__":
     unittest.main()
