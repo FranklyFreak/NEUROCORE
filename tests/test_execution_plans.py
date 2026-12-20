@@ -98,7 +98,9 @@ class ExecutionPlanTests(unittest.TestCase):
         step = plan["steps"][0]
         self.runtime.execution_plans.approve_step(plan["plan_id"], step["step_id"])
         self.runtime.operation_ledger.start_step(plan["plan_id"], step["step_id"])
-        self.runtime.close()
+        # Simulate abrupt process loss: close the database handle without a graceful Runtime shutdown.
+        self.runtime.store.close()
+        self.runtime._closed = True
         self.runtime = NeuroCore(self.data_dir)
         recovered = self.runtime.operation_ledger.get_plan(plan["plan_id"])
         self.assertEqual(recovered["status"], "paused")
