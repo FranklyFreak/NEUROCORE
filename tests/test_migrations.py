@@ -1057,7 +1057,8 @@ class MigrationTests(unittest.TestCase):
         with TemporaryDirectory() as temp:
             data_dir = Path(temp)
             path, memory_id = self._create_schema15_database(data_dir)
-            store = SQLiteStore(path)
+            with patch.object(SQLiteStore, "SCHEMA_VERSION", 16):
+                store = SQLiteStore(path)
             try:
                 self.assertEqual(
                     store._connection.execute(
