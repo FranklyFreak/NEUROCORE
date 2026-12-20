@@ -322,7 +322,7 @@ class AgentControllerTests(unittest.TestCase):
 
     def test_restricted_sandbox_action_requires_approval_and_runs_allowlisted_code(self):
         self.set_payload(proposal("sandbox.execute", {
-            "source": "total = sum(range(5))\\nprint(total)",
+            "source": "total = sum(range(5))\nprint(total)",
         }))
         action = self.runtime.agent.propose("Выполни расчёт в ограниченной песочнице")
         self.assertIn("sandbox.execute", self.runtime.agent.ALWAYS_CONFIRM_ACTIONS)
