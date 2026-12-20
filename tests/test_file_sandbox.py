@@ -83,7 +83,7 @@ class FileSandboxServiceTests(unittest.TestCase):
         self.assertEqual(self.service.read("note.txt")["content_text"], "second")
 
     def test_rejects_absolute_traversal_and_drive_paths(self):
-        for path in ("../outside.txt", "/etc/passwd", "C:\\Windows\\win.ini", "\\\\server\\share\\x", "notes:secret", "CON.txt", "folder. "):
+        for path in ("../outside.txt", "/etc/passwd", "C:\\Windows\\win.ini", "\\\\server\\share\\x", "notes:secret", "CON.txt", "folder. ", chr(1) + "bad"):
             with self.subTest(path=path):
                 with self.assertRaises(FileSandboxError):
                     self.service.stat(path)
