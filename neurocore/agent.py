@@ -441,7 +441,7 @@ class AgentController:
             if args["decision"] not in {"accepted", "rejected", "deferred"}:
                 raise AgentPolicyError("Unsupported dialogue memory review decision")
 
-    def execute(self, proposal_id: str, *, approved: bool) -> object:
+    def execute(self, proposal_id: str, *, approved: bool, operation_id: str | None = None) -> object:
         with self._lock:
             proposal = self._pending.get(proposal_id)
             if proposal is None:
@@ -458,7 +458,7 @@ class AgentController:
             raise AgentPolicyError("Finish the active Chronicle request before executing an action")
         if self.runtime.cognitive_cycle.snapshot()["state"] != "stopped":
             raise AgentPolicyError("Stop the cognitive cycle before executing an agent action")
-        operation_id = str(uuid4())
+        operation_id = operation_id or str(uuid4())
         self.runtime.emit(
             "agent.action_execution_started", self.COMPONENT_ID,
             "Пользователь подтвердил действие Хроники",
@@ -661,6 +661,53 @@ class AgentController:
                     "error": f"{type(exc).__name__}: {str(exc)[:500]}",
                 },
             )
+            raise
+
+    def _execute_planned_action(
+        self, *, plan_id: str, step: dict, approved_by: str,
+    ) -> object:
+        """Internal bridge used only after the durable ledger records step approval."""
+        if not isinstance(approved_by, str) or not approved_by.strip():
+            raise AgentPolicyError("A recorded user approval is required")
+        proposal = ActionProposal(
+            proposal_id=step["step_id"],
+            action_type=step["action_type"],
+            arguments=dict(step["arguments"]),
+            intent=step["intent"],
+            rationale=step["rationale"],
+            expected_effect=step["expected_effect"],
+            risk=step["risk"],
+        )
+        # Revalidate at the execution boundary; persisted JSON is not trusted.
+        validated = self._validate_proposal({
+            "action_type": proposal.action_type,
+            "arguments": proposal.arguments,
+            "intent": proposal.intent,
+            "rationale": proposal.rationale,
+            "expected_effect": proposal.expected_effect,
+            "risk": proposal.risk,
+        })
+        proposal = ActionProposal(
+            proposal_id=step["step_id"],
+            action_type=validated.action_type,
+            arguments=validated.arguments,
+            intent=validated.intent,
+            rationale=validated.rationale,
+            expected_effect=validated.expected_effect,
+            risk=validated.risk,
+        )
+        with self._lock:
+            if proposal.proposal_id in self._pending:
+                raise AgentPolicyError("This plan step is already registered for execution")
+            self._pending[proposal.proposal_id] = proposal
+        try:
+            return self.execute(
+                proposal.proposal_id, approved=True,
+                operation_id=step["operation_id"],
+            )
+        except Exception:
+            with self._lock:
+                self._pending.pop(proposal.proposal_id, None)
             raise
 
     def reject(self, proposal_id: str) -> bool:
