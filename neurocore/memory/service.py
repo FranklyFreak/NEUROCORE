@@ -184,8 +184,8 @@ class MemoryService:
             raise KeyError(link_id)
         return self.store.association_usage_events(link_id, limit)
 
-    def links(self, memory_id: str | None = None) -> list[MemoryLink]:
-        return self.store.memory_links(memory_id)
+    def links(self, memory_id: str | None = None, limit: int = 1000) -> list[MemoryLink]:
+        return self.store.memory_links(memory_id, limit)
 
     def association_audit(self, link_id: str) -> list[dict[str, Any]]:
         return self.store.memory_link_reclassification_audit(link_id)
