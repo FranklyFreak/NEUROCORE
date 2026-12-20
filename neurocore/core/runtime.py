@@ -143,7 +143,7 @@ class NeuroCore:
         ComponentDescriptor(
             component_id="conversation.service", name="Chronicle Conversation", area="Agent Interaction",
             component_type="service", description="Maintains bounded dialogue history separate from cognitive memory; read-only in 0.9.5-A.",
-            dependencies=("llm.conversation_service", "core.event_bus"),
+            dependencies=("llm.conversation_service", "core.event_bus", "cognition.input_understanding", "cognition.memory_intake"),
         ),
         ComponentDescriptor(
             component_id="cognition.input_understanding", name="Input Understanding Service", area="Dialogue Cognition",
