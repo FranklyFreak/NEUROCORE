@@ -259,5 +259,34 @@ class ConversationServiceTests(unittest.TestCase):
         self.runtime.registry.validate_dependencies()
 
 
+    def test_explicit_correction_links_old_claim_without_overwriting_history(self):
+        old = self.runtime.memory.create(
+            "semantic", "Меня зовут Алексей.", "conversation:old",
+            metadata={"dialogue_claim": {
+                "subject": "user", "predicate": "name", "object": "Алексей",
+            }},
+        )
+        self.runtime.conversation.send("Нет, меня зовут Валера.")
+        candidate = self.runtime.memory_intake.list_pending()[0]
+        self.assertIn(old.memory_id, candidate.supersedes_memory_ids)
+        self.assertNotIn(old.memory_id, candidate.possible_conflict_memory_ids)
+        self.assertEqual(self.runtime.memory.get(old.memory_id).content, "Меня зовут Алексей.")
+        accepted = self.runtime.memory_intake.review(candidate.candidate_id, "accepted")
+        new_memory = self.runtime.memory.get(accepted.promoted_memory_id)
+        self.assertIn(old.memory_id, new_memory.metadata["dialogue_claim"]["supersedes_memory_ids"])
+        self.assertEqual(self.runtime.memory.get(old.memory_id).content, "Меня зовут Алексей.")
+
+    def test_temporal_past_claim_does_not_supersede_current_memory(self):
+        current = self.runtime.memory.create(
+            "semantic", "Я живу в Риге.", "conversation:current",
+            metadata={"dialogue_claim": {
+                "subject": "user", "predicate": "lives_in", "object": "Рига",
+            }},
+        )
+        self.runtime.conversation.send("Раньше я живу в Таллине.")
+        candidate = self.runtime.memory_intake.list_pending()[0]
+        self.assertNotIn(current.memory_id, candidate.supersedes_memory_ids)
+        self.assertNotIn(current.memory_id, candidate.possible_conflict_memory_ids)
+
 if __name__ == "__main__":
     unittest.main()
