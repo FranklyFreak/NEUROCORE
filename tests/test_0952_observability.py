@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from neurocore.agent import AgentPolicyError
 from neurocore.core.runtime import NeuroCore
 from neurocore.core.tracing import component_call
+from neurocore.cognition.understanding import InputUnderstandingService
 from neurocore.llm.context import CognitiveContextBuilder, ContextSnapshot
 from neurocore.llm.contracts import LLMRequest, LLMResponse
 from neurocore.llm.service import LLMService
@@ -103,6 +104,13 @@ class NeuroCore0952RegressionTests(unittest.TestCase):
         profile = snapshot.system_identity["user_profile"]
         self.assertTrue(any(item["memory_id"] == memory.memory_id for item in profile))
         self.assertEqual(profile[0]["claim"]["object"], "Валера")
+
+    def test_creator_statement_is_a_semantic_user_profile_candidate(self):
+        result = InputUnderstandingService().understand("Я тебя создал.", "creator-message")
+        self.assertEqual(len(result.claims), 1)
+        claim = result.claims[0]
+        self.assertEqual((claim.subject, claim.predicate, claim.object), ("user", "created", "тебя"))
+        self.assertEqual(claim.claim_type, "semantic")
 
     def test_alias_permission_can_be_explicitly_enabled(self):
         self.assertIn("concept.add_alias", self.runtime.agent.ACTIONS)
