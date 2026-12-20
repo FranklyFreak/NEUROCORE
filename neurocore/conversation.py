@@ -161,7 +161,23 @@ class ConversationService:
                 self._messages = self._messages[-self.max_turns * 2:]
 
             interpretation = self.understanding.understand(user_text, user_message_id)
+            appraisal = self.runtime.appraisal.evaluate(user_text, interpretation)
             import json
+            appraisal_json = json.dumps(
+                appraisal.to_dict(), ensure_ascii=False, sort_keys=True,
+            )
+            self.runtime.emit(
+                "cognition.appraisal_completed", "cognition.appraisal",
+                "Выполнена эвристическая оценка значимости сообщения",
+                {
+                    "message_id": user_message_id,
+                    "salience": appraisal.salience,
+                    "labels": list(appraisal.labels),
+                    "reasons": list(appraisal.reasons),
+                    "confidence": appraisal.confidence,
+                    "policy": appraisal.policy,
+                },
+            )
             with component_call(self.runtime, self.COMPONENT_ID, "cognition.memory_intake", "propose_candidates"):
                 candidate_proposals = self.runtime.memory_intake.propose(interpretation)
             candidate_json = json.dumps(
@@ -178,6 +194,9 @@ class ConversationService:
                 f"История диалога:\n{history_text or '(начало диалога)'}\n\n"
                 "Консервативные языковые сигналы нового сообщения (эвристика, не установленная истина):\n"
                 f"{interpretation_json}\n\n"
+                "Эвристическая оценка значимости (только сигнал внимания; не объективная важность, "
+                "не подтверждение факта и не разрешение на действие):\n"
+                f"{appraisal_json}\n\n"
                 "Кандидаты воспоминаний — только предложения на проверку, не подтверждённые знания. "
                 "Не говори, что они уже сохранены как факты:\n"
                 f"{candidate_json}\n\n"
