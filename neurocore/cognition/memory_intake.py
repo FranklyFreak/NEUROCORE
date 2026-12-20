@@ -182,7 +182,8 @@ class MemoryIntakeService:
                 "claim_type: semantic или episodic; polarity: positive или negative; "
                 "temporal_relation: current, past, future или unspecified. "
                 "evidence_quote должен быть дословным непрерывным фрагментом исходного сообщения, "
-                "иначе утверждение будет отброшено. confidence — уверенность только в точности извлечения, "
+                "object должен сохранять точную словоформу из evidence_quote, иначе утверждение будет отброшено. "
+                "confidence — уверенность только в точности извлечения, "
                 "а не вероятность истинности утверждения. Не включай ID памяти, источники или действия.\n\n"
                 f"Исходное сообщение пользователя:\n{source_text}"
             )
