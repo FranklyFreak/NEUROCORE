@@ -42,13 +42,14 @@ class MemoryRetentionService:
                         created = created.replace(tzinfo=timezone.utc)
                 except (ValueError, AttributeError):
                     continue
-                score = item.metadata.get("importance_score", item.metadata.get("importance"))
+                metadata = item.metadata if isinstance(item.metadata, dict) else {}
+                score = metadata.get("importance_score", metadata.get("importance"))
                 if (
                     created < cutoff
                     and isinstance(score, (int, float)) and not isinstance(score, bool)
                     and 0 <= score < importance_below
                     and not (self.PROTECTED_TAGS.intersection(item.tags))
-                    and not item.metadata.get("retention_protected", False)
+                    and not metadata.get("retention_protected", False)
                 ):
                     candidates.append({
                         "memory_id": item.memory_id,
