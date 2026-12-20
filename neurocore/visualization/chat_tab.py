@@ -91,8 +91,26 @@ class ChronicleChatTab(QWidget):
         self._stream_started = False
         self._active_plan_id: str | None = None
         self._build_ui()
+        self._restore_active_plan()
         self._render_history()
         self._update_controls()
+
+    def _restore_active_plan(self) -> None:
+        if not self.runtime.operation_ledger.available:
+            return
+        try:
+            plans = self.runtime.operation_ledger.list_plans(limit=100)
+            current = next(
+                (plan for plan in plans if plan["status"] in {"draft", "active", "paused"}),
+                None,
+            )
+            if current is not None:
+                self._active_plan_id = current["plan_id"]
+                self.status.setText(
+                    f"Восстановлен план операций · {current['plan_id']} · {current['status']}"
+                )
+        except Exception as exc:
+            self.status.setText(f"Не удалось восстановить план операций: {type(exc).__name__}: {exc}")
 
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
@@ -569,7 +587,7 @@ class ChronicleChatTab(QWidget):
         self.autonomous_button.setEnabled(self.runtime.chronicle_connected and not self._busy)
         self.plan_button.setEnabled(self.runtime.chronicle_connected and not self._busy)
         plan = self.runtime.operation_ledger.get_plan(self._active_plan_id) if self._active_plan_id and self.runtime.operation_ledger.available else None
-        self.continue_plan_button.setEnabled(bool(plan and plan["status"] == "paused" and not self._busy))
+        self.continue_plan_button.setEnabled(bool(plan and plan["status"] in {"draft", "active", "paused"} and not self._busy))
         self.cancel_plan_button.setEnabled(bool(plan and plan["status"] not in {"completed", "failed", "cancelled"} and not self._busy))
         self.reconcile_button.setEnabled(bool(plan and any(item["status"] == "interrupted" for item in plan["steps"]) and not self._busy))
         self.cancel_button.setEnabled(self._busy)
