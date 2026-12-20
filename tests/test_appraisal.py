@@ -21,6 +21,17 @@ class AppraisalServiceTests(unittest.TestCase):
         self.assertIn("emotion", result.labels)
         self.assertTrue(result.reasons)
 
+    def test_explicit_feedback_calibration_is_bounded_and_applied(self):
+        understanding = self.understanding.understand("Это важное событие.", "message-feedback")
+        baseline = self.service.evaluate("Это важное событие.", understanding)
+        calibrated = self.service.evaluate(
+            "Это важное событие.", understanding, calibration_offset=0.15,
+        )
+        self.assertAlmostEqual(calibrated.salience - baseline.salience, 0.15)
+        self.assertIn("user_feedback_calibration", calibrated.reasons)
+        with self.assertRaises(ValueError):
+            self.service.evaluate("Текст", understanding, calibration_offset=1.0)
+
     def test_question_and_hypothesis_are_not_promoted_to_facts(self):
         question = self.evaluate("Нужно ли это сохранить?")
         hypothesis = self.evaluate("Полагаю, это очень важное событие.")
