@@ -1019,7 +1019,8 @@ class SQLiteStore:
 
         self._connection.execute(
             """CREATE TABLE conversation_messages (
-                message_id TEXT PRIMARY KEY,
+                sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+                message_id TEXT NOT NULL UNIQUE,
                 role TEXT NOT NULL CHECK(role IN ('user','assistant')),
                 content TEXT NOT NULL CHECK(length(content) <= 20000),
                 created_at TEXT NOT NULL,
@@ -1028,7 +1029,7 @@ class SQLiteStore:
         )
         self._connection.execute(
             "CREATE INDEX idx_conversation_messages_created "
-            "ON conversation_messages(created_at,message_id)"
+            "ON conversation_messages(sequence)"
         )
         self._connection.execute(
             "INSERT INTO schema_migrations(version, applied_at, description) VALUES(17, ?, ?)",
@@ -1039,10 +1040,10 @@ class SQLiteStore:
     def append_conversation_messages(
         self, messages: list[dict[str, Any]], retention_limit: int = 20000,
     ) -> None:
-        if not isinstance(retention_limit, int) or not 2 <= retention_limit <= 100000:
-            raise ValueError("retention_limit must be between 2 and 100000")
-        if not messages or len(messages) > 2:
-            raise ValueError("A conversation append must contain one complete turn")
+        if not isinstance(retention_limit, int) or not 2 <= retention_limit <= 100000 or retention_limit % 2:
+            raise ValueError("retention_limit must be an even number between 2 and 100000")
+        if len(messages) != 2 or [item.get("role") for item in messages] != ["user", "assistant"]:
+            raise ValueError("A conversation append must contain a complete user/assistant turn")
         normalized = []
         for message in messages:
             message_id = message.get("message_id")
@@ -1077,7 +1078,7 @@ class SQLiteStore:
                     """DELETE FROM conversation_messages
                        WHERE message_id IN (
                            SELECT message_id FROM conversation_messages
-                           ORDER BY created_at DESC,message_id DESC
+                           ORDER BY sequence DESC
                            LIMIT -1 OFFSET ?
                        )""",
                     (retention_limit,),
@@ -1094,8 +1095,8 @@ class SQLiteStore:
             rows = self._connection.execute(
                 """SELECT * FROM (
                        SELECT * FROM conversation_messages
-                       ORDER BY created_at DESC,message_id DESC LIMIT ?
-                   ) ORDER BY created_at,message_id""",
+                       ORDER BY sequence DESC LIMIT ?
+                   ) ORDER BY sequence""",
                 (limit,),
             ).fetchall()
         return [
