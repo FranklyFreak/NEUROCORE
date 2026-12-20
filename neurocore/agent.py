@@ -181,7 +181,11 @@ class AgentController:
 
     def permission_policy(self, action_type: str) -> dict[str, str | bool]:
         if action_type not in self.ACTIONS:
-            raise AgentPolicyError(f"Unknown action permission: {action_type!r}")
+            return {
+                "mode": "forbidden", "can_auto_enable": False,
+                "enabled": False,
+                "reason": "Действие отсутствует в allowlist NEUROCORE и не может быть разрешено через настройки.",
+            }
         if action_type in self.ALWAYS_CONFIRM_ACTIONS:
             return {
                 "mode": "always_confirm", "can_auto_enable": False,

@@ -176,6 +176,12 @@ class NeuroCore0952RegressionTests(unittest.TestCase):
         self.assertEqual(starts[0]["data"]["call_id"], finishes[0]["data"]["call_id"])
         self.assertEqual(finishes[0]["data"]["status"], "completed")
 
+    def test_actions_outside_allowlist_are_forbidden(self):
+        policy = self.runtime.agent.permission_policy("shell.exec")
+        self.assertEqual(policy["mode"], "forbidden")
+        self.assertFalse(policy["can_auto_enable"])
+        self.assertFalse(policy["enabled"])
+
     def test_high_risk_permission_explains_confirmation_requirement(self):
         policy = self.runtime.agent.permission_policy("memory.archive")
         self.assertEqual(policy["mode"], "always_confirm")
