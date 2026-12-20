@@ -292,7 +292,10 @@ class AgentControllerTests(unittest.TestCase):
         self.assertIn("system.time", actions)
         self.assertIn("file.list", actions)
         self.assertIn("file.write", actions)
+        self.assertIn("file.write_text", actions)
         self.assertTrue(any(item["component_id"] == "tools.file_sandbox" for item in catalog))
+        self.assertEqual(self.runtime.file_sandbox.root.name, "sandbox")
+        self.assertTrue(self.runtime.file_sandbox.root.is_dir())
 
     def test_read_only_permissions_are_automatic_and_not_configurable(self):
         policy = self.runtime.agent.permission_policy("system.time")
