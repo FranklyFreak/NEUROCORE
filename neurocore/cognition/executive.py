@@ -13,6 +13,8 @@ from typing import Any
 from threading import Event, RLock
 from uuid import uuid4, uuid5, NAMESPACE_URL
 
+from neurocore.core.tracing import component_call
+
 
 class PlanPolicyError(RuntimeError):
     """Raised when a plan violates execution policy."""
