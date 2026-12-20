@@ -80,6 +80,9 @@ class CognitiveContextBuilderTests(unittest.TestCase):
         self.assertIn(memory.memory_id, [item["memory_id"] for item in data["retrieved_memories"]])
         self.assertIn(other.memory_id, [item["target_id"] for item in data["associations"]]
                       + [item["source_id"] for item in data["associations"]])
+        graph_item = next(item for item in data["retrieved_memories"] if item["memory_id"] == other.memory_id)
+        self.assertIn("graph", graph_item["retrieval_methods"])
+        self.assertEqual(graph_item["graph_distance"], 1)
 
     def test_no_current_context_produces_no_synthetic_working_items(self):
         self.runtime.memory.create("semantic", "Реальная память без контекста", "test:empty")
@@ -189,6 +192,28 @@ class CognitiveContextBuilderTests(unittest.TestCase):
             service.generate("Проверь контекст", request_id="disabled-request")
         self.assertNotIn("disabled-request", provider._cancel_events)
         self.assertNotIn("disabled-request", provider._in_flight_ids)
+
+
+    def test_snapshot_includes_real_concept_provenance_and_relations(self):
+        memory = self.runtime.memory.create("semantic", "Факт о когнитивной архитектуре", "test:concept-evidence")
+        concept = self.runtime.knowledge.create_concept("Когнитивная архитектура", "test:concept-evidence")
+        related = self.runtime.knowledge.create_concept("Память", "test:concept-evidence")
+        self.runtime.knowledge.link_memory(
+            memory.memory_id, concept.concept_id, "describes",
+            "Факт описывает понятие", "test:concept-evidence",
+        )
+        self.runtime.knowledge.relate(
+            concept.concept_id, related.concept_id, "part_of",
+            "Память является частью архитектуры", "test:concept-evidence",
+        )
+        snapshot = CognitiveContextBuilder(self.runtime).build("когнитивной архитектуры")
+        data = snapshot.to_dict()
+        self.assertEqual(len(data["concept_evidence"]), 1)
+        evidence = data["concept_evidence"][0]
+        self.assertEqual(evidence["concept_id"], concept.concept_id)
+        self.assertEqual(evidence["memory_id"], memory.memory_id)
+        self.assertEqual(evidence["source"], "test:concept-evidence")
+        self.assertEqual(evidence["concept_relations"][0]["target_concept_id"], related.concept_id)
 
 if __name__ == "__main__":
     unittest.main()
