@@ -206,7 +206,7 @@ class CognitiveContextBuilderTests(unittest.TestCase):
             concept.concept_id, related.concept_id, "part_of",
             "Память является частью архитектуры", "test:concept-evidence",
         )
-        snapshot = CognitiveContextBuilder(self.runtime).build("когнитивной архитектуры")
+        snapshot = CognitiveContextBuilder(self.runtime).build("Факт о когнитивной архитектуре")
         data = snapshot.to_dict()
         self.assertEqual(len(data["concept_evidence"]), 1)
         evidence = data["concept_evidence"][0]
