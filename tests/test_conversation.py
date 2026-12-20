@@ -317,5 +317,27 @@ class ConversationServiceTests(unittest.TestCase):
         self.runtime = NeuroCore(Path(self.temp_dir.name))
         self.assertEqual(self.runtime.conversation.history(), ())
 
+
+    def test_failed_generation_keeps_the_user_message_in_durable_history(self):
+        class FailingProvider(FakeChatProvider):
+            def generate_stream(self, request, on_delta=None):
+                raise RuntimeError("model unavailable")
+
+        self.runtime.conversation_llm.provider = FailingProvider()
+        with self.assertRaisesRegex(RuntimeError, "model unavailable"):
+            self.runtime.conversation.send("Сообщение перед сбоем модели")
+        history = self.runtime.conversation.history()
+        self.assertEqual(len(history), 1)
+        self.assertEqual(history[0].role, "user")
+        self.assertEqual(
+            self.runtime.store.list_conversation_messages()[-1]["content"],
+            "Сообщение перед сбоем модели",
+        )
+        self.runtime.close()
+        self.runtime = NeuroCore(Path(self.temp_dir.name))
+        restored = self.runtime.conversation.history()
+        self.assertEqual(len(restored), 1)
+        self.assertEqual(restored[0].content, "Сообщение перед сбоем модели")
+
 if __name__ == "__main__":
     unittest.main()
