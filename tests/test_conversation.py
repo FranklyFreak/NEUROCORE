@@ -339,5 +339,20 @@ class ConversationServiceTests(unittest.TestCase):
         self.assertEqual(len(restored), 1)
         self.assertEqual(restored[0].content, "Сообщение перед сбоем модели")
 
+
+    def test_opposite_preference_polarity_is_recorded_as_a_conflict(self):
+        old = self.runtime.memory.create(
+            "semantic", "Я люблю кофе.", "conversation:old-preference",
+            metadata={"dialogue_claim": {
+                "subject": "user", "predicate": "likes",
+                "object": "кофе", "polarity": "positive",
+            }},
+        )
+        self.runtime.conversation.send("Я не люблю кофе.")
+        candidate = self.runtime.memory_intake.list_pending()[0]
+        self.assertEqual(candidate.structured_claim["polarity"], "negative")
+        self.assertIn(old.memory_id, candidate.possible_conflict_memory_ids)
+        self.assertEqual(self.runtime.memory.get(old.memory_id).content, "Я люблю кофе.")
+
 if __name__ == "__main__":
     unittest.main()
