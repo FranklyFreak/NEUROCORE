@@ -49,6 +49,22 @@ class FileSandboxServiceTests(unittest.TestCase):
         self.assertEqual(result["content_text"], "Привет, Хроника")
         self.assertFalse(result["is_binary"])
 
+    def test_large_text_file_can_be_read_in_bounded_chunks(self):
+        content = "A" * 14000
+        self.service.write_text("large.txt", content)
+        first = self.service.read("large.txt", length_bytes=6000)
+        self.assertEqual(first["content_text"], content[:6000])
+        self.assertTrue(first["truncated"])
+        second = self.service.read(
+            "large.txt", offset_bytes=first["next_offset_bytes"], length_bytes=6000,
+        )
+        self.assertEqual(second["content_text"], content[6000:12000])
+        third = self.service.read(
+            "large.txt", offset_bytes=second["next_offset_bytes"], length_bytes=6000,
+        )
+        self.assertEqual(third["content_text"], content[12000:])
+        self.assertTrue(third["eof"])
+
     def test_existing_file_requires_explicit_overwrite(self):
         encoded = base64.b64encode(b"first").decode("ascii")
         self.service.write("note.txt", encoded)
