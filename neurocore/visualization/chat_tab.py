@@ -4,7 +4,7 @@ from __future__ import annotations
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal
 from PySide6.QtWidgets import (
     QCheckBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QMessageBox, QPlainTextEdit, QPushButton,
-    QVBoxLayout, QWidget, QScrollArea,
+    QVBoxLayout, QWidget, QScrollArea, QInputDialog,
 )
 
 from neurocore.core.runtime import NeuroCore
@@ -48,6 +48,36 @@ class _ProposalWorker(QRunnable):
             self.signals.failed.emit(f"{type(exc).__name__}: {exc}")
 
 
+class _PlanProposalWorker(QRunnable):
+    def __init__(self, runtime: NeuroCore, intent: str) -> None:
+        super().__init__()
+        self.runtime = runtime
+        self.intent = intent
+        self.signals = _ChatSignals()
+
+    def run(self) -> None:
+        try:
+            self.signals.finished.emit(self.runtime.agent.propose_plan(self.intent))
+        except Exception as exc:
+            self.signals.failed.emit(f"{type(exc).__name__}: {exc}")
+
+
+class _PlanStepWorker(QRunnable):
+    def __init__(self, runtime: NeuroCore, plan_id: str, step_id: str) -> None:
+        super().__init__()
+        self.runtime = runtime
+        self.plan_id = plan_id
+        self.step_id = step_id
+        self.signals = _ChatSignals()
+
+    def run(self) -> None:
+        try:
+            result = self.runtime.execution_plans.execute_step(self.plan_id, self.step_id)
+            self.signals.finished.emit(result)
+        except Exception as exc:
+            self.signals.failed.emit(f"{type(exc).__name__}: {exc}")
+
+
 class ChronicleChatTab(QWidget):
     """Chat presentation only; all model and conversation work stays in services."""
 
@@ -59,6 +89,7 @@ class ChronicleChatTab(QWidget):
         self._busy = False
         self._active_kind: str | None = None
         self._stream_started = False
+        self._active_plan_id: str | None = None
         self._build_ui()
         self._render_history()
         self._update_controls()
@@ -108,11 +139,17 @@ class ChronicleChatTab(QWidget):
         self.send_button = QPushButton("Отправить")
         self.propose_button = QPushButton("Предложить действие")
         self.autonomous_button = QPushButton("Самостоятельный ход")
+        self.plan_button = QPushButton("Предложить план")
+        self.continue_plan_button = QPushButton("Продолжить план")
+        self.cancel_plan_button = QPushButton("Отменить план")
         self.cancel_button = QPushButton("Стоп")
         self.clear_button = QPushButton("Очистить диалог")
         controls.addWidget(self.send_button)
         controls.addWidget(self.propose_button)
         controls.addWidget(self.autonomous_button)
+        controls.addWidget(self.plan_button)
+        controls.addWidget(self.continue_plan_button)
+        controls.addWidget(self.cancel_plan_button)
         controls.addWidget(self.cancel_button)
         controls.addStretch(1)
         controls.addWidget(self.clear_button)
@@ -120,11 +157,16 @@ class ChronicleChatTab(QWidget):
         self.send_button.clicked.connect(self.send_message)
         self.propose_button.clicked.connect(self.propose_action)
         self.autonomous_button.clicked.connect(self.autonomous_step)
+        self.plan_button.clicked.connect(self.propose_plan)
+        self.continue_plan_button.clicked.connect(self.continue_plan)
+        self.cancel_plan_button.clicked.connect(self.cancel_plan)
         self.cancel_button.clicked.connect(self.cancel_request)
         self.clear_button.clicked.connect(self.clear_dialog)
         self.cancel_button.setEnabled(False)
         self.propose_button.setEnabled(False)
         self.autonomous_button.setEnabled(False)
+        self.continue_plan_button.setEnabled(False)
+        self.cancel_plan_button.setEnabled(False)
 
     def _render_history(self) -> None:
         lines = []
@@ -259,6 +301,191 @@ class ChronicleChatTab(QWidget):
             self.status.setText(f"Действие не выполнено: {type(exc).__name__}: {exc}")
         self._update_controls()
 
+    def propose_plan(self) -> None:
+        request = self.input.toPlainText().strip()
+        if not request:
+            self.status.setText("Опиши результат, для которого Хроника должна подготовить план.")
+            return
+        if self._busy:
+            return
+        if not self.runtime.chronicle_connected:
+            self.status.setText("Сначала подключи Хронику.")
+            return
+        history = self.runtime.conversation.history()
+        dialogue = "\n".join(
+            ("Пользователь: " if item.role == "user" else "Хроника: ") + item.content
+            for item in history[-8:]
+        )
+        intent = (f"Контекст последнего диалога:\n{dialogue}\n\nНовая просьба пользователя:\n{request}")[-12000:]
+        self._busy = True
+        self._active_kind = "plan_proposal"
+        self.status.setText("Хроника разрабатывает план. Ни один шаг не будет выполнен без отдельного подтверждения…")
+        self._update_controls()
+        worker = _PlanProposalWorker(self.runtime, intent)
+        worker.setAutoDelete(False)
+        worker.signals.finished.connect(self._on_plan_ready)
+        worker.signals.failed.connect(self._on_failed)
+        self._worker = worker
+        self.pool.start(worker)
+
+    def _on_plan_ready(self, plan: object) -> None:
+        self._worker = None
+        self._busy = False
+        self._active_kind = None
+        self._active_plan_id = plan["plan_id"]
+        details = [
+            f"План: {plan['intent']}",
+            f"Ожидаемый результат: {plan['expected_outcome']}",
+            "",
+        ]
+        for index, step in enumerate(plan["steps"], 1):
+            details.append(
+                f"{index}. {step['action_type']}\n"
+                f"   {step['intent']}\n"
+                f"   Эффект: {step['expected_effect']}\n"
+                f"   Риск: {step['risk']}\n"
+                f"   Аргументы: {step['arguments']}"
+            )
+        details.append("\nКаждый шаг будет отдельно подтверждаться. Начать?")
+        answer = QMessageBox.question(
+            self, "План Хроники", "\n".join(details),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer == QMessageBox.StandardButton.Yes:
+            self.status.setText(f"План сохранён в журнале операций · {plan['plan_id']}")
+            self._advance_plan()
+        else:
+            self.runtime.operation_ledger.cancel(plan["plan_id"])
+            self._active_plan_id = None
+            self.status.setText("План отклонён. Ни один шаг не выполнялся.")
+        self._update_controls()
+
+    def _advance_plan(self, *, explicit_resume: bool = False) -> None:
+        if not self._active_plan_id or self._busy:
+            return
+        try:
+            plan = self.runtime.operation_ledger.get_plan(self._active_plan_id)
+            if plan["status"] == "completed":
+                self.status.setText(f"План завершён · {plan['plan_id']}")
+                self._update_controls()
+                return
+            if plan["status"] in {"cancelled", "failed"}:
+                self.status.setText(f"План завершился: {plan['status']}")
+                self._update_controls()
+                return
+            if plan["status"] == "paused":
+                if not explicit_resume:
+                    self.status.setText("План приостановлен. Нажми «Продолжить план», чтобы возобновить его.")
+                    self._update_controls()
+                    return
+                self.runtime.operation_ledger.resume(plan["plan_id"])
+                plan = self.runtime.operation_ledger.get_plan(self._active_plan_id)
+            step_to_run = None
+            for step in plan["steps"]:
+                if step["status"] in {"succeeded", "skipped", "cancelled"}:
+                    continue
+                if step["status"] in {"failed", "interrupted", "running"}:
+                    continue
+                dependencies = step["dependencies"]
+                if any(
+                    next((item["status"] for item in plan["steps"] if item["step_id"] == dep), None) != "succeeded"
+                    for dep in dependencies
+                ):
+                    continue
+                step_to_run = step
+                break
+            if step_to_run is None:
+                unresolved = [
+                    item for item in plan["steps"]
+                    if item["status"] in {"failed", "interrupted", "running"}
+                ]
+                if unresolved:
+                    self.status.setText(
+                        "План требует сверки результата прерванного/неудачного шага. "
+                        "Автоматический повтор запрещён; используй журнал операций."
+                    )
+                else:
+                    self.status.setText("Нет доступных шагов для выполнения.")
+                self._update_controls()
+                return
+            if step_to_run["status"] == "awaiting_approval":
+                details = (
+                    f"Шаг {step_to_run['position'] + 1}: {step_to_run['action_type']}\n"
+                    f"Намерение: {step_to_run['intent']}\n"
+                    f"Обоснование: {step_to_run['rationale']}\n"
+                    f"Ожидаемый эффект: {step_to_run['expected_effect']}\n"
+                    f"Риск: {step_to_run['risk']}\n\n"
+                    "Подтвердить выполнение только этого шага?"
+                )
+                answer = QMessageBox.question(
+                    self, "Подтверждение шага плана", details,
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No,
+                )
+                if answer != QMessageBox.StandardButton.Yes:
+                    self.runtime.operation_ledger.request_stop(plan["plan_id"])
+                    self.status.setText("План приостановлен по решению пользователя.")
+                    self._update_controls()
+                    return
+                self.runtime.execution_plans.approve_step(plan["plan_id"], step_to_run["step_id"])
+            self._busy = True
+            self._active_kind = "plan_step"
+            self.status.setText(f"Выполняется шаг {step_to_run['position'] + 1} из {len(plan['steps'])}…")
+            self._update_controls()
+            worker = _PlanStepWorker(self.runtime, plan["plan_id"], step_to_run["step_id"])
+            worker.setAutoDelete(False)
+            worker.signals.finished.connect(self._on_plan_step_finished)
+            worker.signals.failed.connect(self._on_plan_step_failed)
+            self._worker = worker
+            self.pool.start(worker)
+        except Exception as exc:
+            self.status.setText(f"Не удалось продолжить план: {type(exc).__name__}: {exc}")
+            self._update_controls()
+
+    def _on_plan_step_finished(self, plan: object) -> None:
+        self._worker = None
+        self._busy = False
+        self._active_kind = None
+        last = plan["steps"][-1]
+        succeeded = [item for item in plan["steps"] if item["status"] == "succeeded"]
+        self.status.setText(
+            f"Шаг выполнен · {len(succeeded)}/{len(plan['steps'])}. "
+            f"Результат: {last.get('result_id') or 'записан в журнал'}"
+        )
+        self._advance_plan()
+
+    def _on_plan_step_failed(self, error: str) -> None:
+        self._worker = None
+        self._busy = False
+        self._active_kind = None
+        self.status.setText(
+            f"Шаг плана не выполнен: {error}. План приостановлен; автоматического повтора не будет."
+        )
+        self._update_controls()
+
+    def continue_plan(self) -> None:
+        self._advance_plan(explicit_resume=True)
+
+    def cancel_plan(self) -> None:
+        if not self._active_plan_id or self._busy:
+            return
+        answer = QMessageBox.question(
+            self, "Отменить план",
+            "Отменить оставшиеся шаги плана? Уже выполненные операции не будут автоматически отменены.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            self.runtime.operation_ledger.cancel(self._active_plan_id)
+            self.status.setText("План отменён. Выполненные ранее операции сохранены.")
+            self._active_plan_id = None
+        except Exception as exc:
+            self.status.setText(f"Не удалось отменить план: {type(exc).__name__}: {exc}")
+        self._update_controls()
+
     def _on_delta(self, fragment: str, ttft_ms: object) -> None:
         cursor = self.transcript.textCursor()
         cursor.movePosition(cursor.MoveOperation.End)
@@ -287,6 +514,10 @@ class ChronicleChatTab(QWidget):
         self.send_button.setEnabled(self.runtime.chronicle_connected and not self._busy)
         self.propose_button.setEnabled(self.runtime.chronicle_connected and not self._busy)
         self.autonomous_button.setEnabled(self.runtime.chronicle_connected and not self._busy)
+        self.plan_button.setEnabled(self.runtime.chronicle_connected and not self._busy)
+        plan = self.runtime.operation_ledger.get_plan(self._active_plan_id) if self._active_plan_id and self.runtime.operation_ledger.available else None
+        self.continue_plan_button.setEnabled(bool(plan and plan["status"] == "paused" and not self._busy))
+        self.cancel_plan_button.setEnabled(bool(plan and plan["status"] not in {"completed", "failed", "cancelled"} and not self._busy))
         self.cancel_button.setEnabled(self._busy)
         self.clear_button.setEnabled(not self._busy)
 
@@ -294,8 +525,12 @@ class ChronicleChatTab(QWidget):
         if not self._busy:
             return
         self.status.setText("Запрошена остановка ответа Хроники…")
-        if self._active_kind == "proposal":
+        if self._active_kind in {"proposal", "plan_proposal"}:
             self.runtime.agent.cancel()
+        elif self._active_kind == "plan_step":
+            if self._active_plan_id:
+                self.runtime.operation_ledger.request_stop(self._active_plan_id)
+            self.status.setText("Остановка запрошена; текущий шаг завершится до перехода к следующему.")
         else:
             self.runtime.conversation.cancel()
 
@@ -328,8 +563,11 @@ class ChronicleChatTab(QWidget):
 
     def shutdown(self) -> bool:
         if self._busy:
-            if self._active_kind == "proposal":
+            if self._active_kind in {"proposal", "plan_proposal"}:
                 self.runtime.agent.cancel()
+            elif self._active_kind == "plan_step":
+                if self._active_plan_id:
+                    self.runtime.operation_ledger.request_stop(self._active_plan_id)
             else:
                 self.runtime.conversation.cancel()
         timeout_ms = 310000
