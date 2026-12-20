@@ -363,6 +363,60 @@ class ProjectBackupService:
             raise ProjectBackupError("Backup file is not available")
         return self._verify_archive(path)
 
+    def restore_backup(self, backup_name: str, destination: Path) -> dict[str, Any]:
+        """Restore a verified archive into a brand-new directory; never overwrite."""
+        verification = self.verify_backup(backup_name)
+        if verification.get("status") != "verified":
+            raise ProjectBackupError("Backup must pass integrity verification before restore")
+        destination_path = Path(destination).expanduser()
+        if not destination_path.is_absolute():
+            raise ProjectBackupError("Restore destination must be an absolute path")
+        parent = destination_path.parent.resolve()
+        if not parent.is_dir():
+            raise ProjectBackupError("Restore destination parent must already exist")
+        target = parent / destination_path.name
+        if target.exists() or target.is_symlink():
+            raise ProjectBackupError("Restore destination already exists; overwrite is never implicit")
+        if target == Path(target.anchor) or self._is_relative_to(target, self.data_dir):
+            raise ProjectBackupError("Restore destination cannot be a filesystem root or NEUROCORE data directory")
+        archive_path = self.backup_dir / backup_name
+        temporary = parent / (target.name + ".restore-" + uuid4().hex)
+        try:
+            temporary.mkdir(mode=0o700)
+            with zipfile.ZipFile(archive_path, "r") as archive:
+                manifest_name = next(
+                    name for name in archive.namelist()
+                    if name.endswith("/NEUROCORE_BACKUP_MANIFEST.json")
+                )
+                manifest = json.loads(archive.read(manifest_name).decode("utf-8"))
+                project_name = manifest["project"]
+                for entry in manifest["files"]:
+                    relative = Path(entry["path"])
+                    if relative.is_absolute() or ".." in relative.parts or "\\" in entry["path"]:
+                        raise ProjectBackupError("Unsafe path encountered during restore")
+                    member = f"{project_name}/{relative.as_posix()}"
+                    output = temporary.joinpath(*relative.parts)
+                    output.parent.mkdir(parents=True, exist_ok=True)
+                    if output.exists() or output.is_symlink():
+                        raise ProjectBackupError("Archive contains a duplicate restore target")
+                    with archive.open(member, "r") as source, output.open("xb") as target_file:
+                        while chunk := source.read(1024 * 1024):
+                            target_file.write(chunk)
+            os.replace(temporary, target)
+        except Exception as exc:
+            import shutil
+            shutil.rmtree(temporary, ignore_errors=True)
+            if isinstance(exc, ProjectBackupError):
+                raise
+            raise ProjectBackupError(f"Restore failed: {type(exc).__name__}: {exc}") from exc
+        return {
+            "status": "restored",
+            "backup_name": backup_name,
+            "destination": str(target),
+            "file_count": verification["file_count"],
+            "total_size_bytes": verification["total_size_bytes"],
+        }
+
     def list_backups(self, project: str | None = None) -> list[dict[str, Any]]:
         result = []
         for path in sorted(self.backup_dir.glob("*.zip"), key=lambda item: item.name, reverse=True):
