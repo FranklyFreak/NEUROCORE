@@ -109,9 +109,9 @@ class AgentController:
         "system.info": {},
         "system.time": {},
         "json.parse": {"text": "JSON text, maximum 1 MB"},
-        "workspace.list": {"path": "relative directory?", "limit": "1..500?"},
-        "workspace.read": {"path": "relative workspace text file"},
-        "workspace.write": {"path": "relative workspace text file", "content": "UTF-8 text", "overwrite": "boolean?"},
+        "workspace.list": {"path": "relative directory in legacy text workspace; do not use for project sandbox?", "limit": "1..500?"},
+        "workspace.read": {"path": "relative UTF-8 file in legacy text workspace; do not use for project sandbox"},
+        "workspace.write": {"path": "relative UTF-8 file in legacy text workspace; do not use for project sandbox", "content": "UTF-8 text", "overwrite": "boolean?"},
         "file.list": {"path": "relative directory; omit or use empty string for sandbox root?", "limit": "1..500?", "recursive": "boolean?"},
         "file.stat": {"path": "relative sandbox path"},
         "file.read": {"path": "relative sandbox file; result is base64"},
@@ -446,6 +446,7 @@ class AgentController:
             f"Реальный каталог зарегистрированных Runtime-возможностей (единственный источник полномочий): {json.dumps(catalog, ensure_ascii=False, sort_keys=True)}. "
             f"Доступные action_type: {', '.join(available_actions)}. "
             f"Схемы аргументов: {json.dumps({key: self.ACTION_GUIDE[key] for key in available_actions}, ensure_ascii=False, sort_keys=True)}. " 
+            "Для файлов проекта используй только file.*: workspace.* — устаревшая отдельная UTF-8 рабочая зона, не проектная песочница. "
             "Создавай только одно действие за предложение. Для переходов статуса указывай ожидаемый текущий статус. "
             "Для связей всегда указывай основание. Маршрутизация означает только публикацию запроса, не подтверждение обработки. "
             "Если действие не требуется или фактов недостаточно, верни "
