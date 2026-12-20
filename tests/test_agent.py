@@ -320,5 +320,27 @@ class AgentControllerTests(unittest.TestCase):
             self.runtime.agent.execute(action.proposal_id, approved=True)
 
 
+    def test_restricted_sandbox_action_requires_approval_and_runs_allowlisted_code(self):
+        self.set_payload(proposal("sandbox.execute", {
+            "source": "total = sum(range(5))\\nprint(total)",
+        }))
+        action = self.runtime.agent.propose("Выполни расчёт в ограниченной песочнице")
+        self.assertIn("sandbox.execute", self.runtime.agent.ALWAYS_CONFIRM_ACTIONS)
+        with self.assertRaises(AgentPolicyError):
+            self.runtime.agent.execute(action.proposal_id, approved=False)
+        result = self.runtime.agent.execute(action.proposal_id, approved=True)
+        self.assertEqual(result["output"], "10")
+        self.assertFalse(result["is_os_isolated"])
+
+    def test_feedback_action_requires_a_persisted_user_message(self):
+        self.set_payload(proposal("feedback.record", {
+            "message_id": "missing-message",
+            "rating": "important",
+        }))
+        action = self.runtime.agent.propose("Оцени сообщение как важное")
+        with self.assertRaises(AgentPolicyError):
+            self.runtime.agent.execute(action.proposal_id, approved=True)
+
+
 if __name__ == "__main__":
     unittest.main()
