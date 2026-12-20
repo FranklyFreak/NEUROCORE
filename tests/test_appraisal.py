@@ -29,8 +29,9 @@ class AppraisalServiceTests(unittest.TestCase):
         )
         self.assertAlmostEqual(calibrated.salience - baseline.salience, 0.15)
         self.assertIn("user_feedback_calibration", calibrated.reasons)
-        with self.assertRaises(ValueError):
-            self.appraisal.evaluate("Текст", understanding, calibration_offset=1.0)
+        capped = self.appraisal.evaluate("Текст", understanding, calibration_offset=1.0)
+        self.assertLessEqual(capped.salience, 0.95)
+        self.assertIn("user_feedback_calibration", capped.reasons)
 
     def test_question_and_hypothesis_are_not_promoted_to_facts(self):
         question = self.evaluate("Нужно ли это сохранить?")
