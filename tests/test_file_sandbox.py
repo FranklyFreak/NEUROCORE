@@ -58,10 +58,20 @@ class FileSandboxServiceTests(unittest.TestCase):
         self.assertEqual(self.service.read("note.txt")["content_text"], "second")
 
     def test_rejects_absolute_traversal_and_drive_paths(self):
-        for path in ("../outside.txt", "/etc/passwd", "C:\\Windows\\win.ini", "\\\\server\\share\\x"):
+        for path in ("../outside.txt", "/etc/passwd", "C:\\Windows\\win.ini", "\\\\server\\share\\x", "notes:secret", "CON.txt", "folder. "):
             with self.subTest(path=path):
                 with self.assertRaises(FileSandboxError):
                     self.service.stat(path)
+
+    def test_copy_and_move_overwrite_existing_destination(self):
+        self.service.write_text("source.txt", "new content")
+        self.service.write_text("target.txt", "old content")
+        self.service.copy("source.txt", "target.txt", overwrite=True)
+        self.assertEqual(self.service.read("target.txt")["content_text"], "new content")
+        self.service.write_text("move-target.txt", "old destination")
+        self.service.move("source.txt", "move-target.txt", overwrite=True)
+        self.assertEqual(self.service.read("move-target.txt")["content_text"], "new content")
+        self.assertFalse((self.root / "source.txt").exists())
 
     def test_refuses_copy_into_itself_and_root_deletion(self):
         self.service.mkdir("parent", parents=True)
