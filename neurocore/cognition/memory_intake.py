@@ -33,8 +33,15 @@ class MemoryCandidate:
     decision: str | None = None
     promoted_memory_id: str | None = None
 
+    @property
+    def supersedes_memory_ids(self) -> tuple[str, ...]:
+        values = self.structured_claim.get("supersedes_memory_ids", ())
+        return tuple(values) if isinstance(values, (list, tuple)) else ()
+
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        result = asdict(self)
+        result["supersedes_memory_ids"] = list(self.supersedes_memory_ids)
+        return result
 
 
 class MemoryIntakeService:
@@ -51,7 +58,7 @@ class MemoryIntakeService:
 
     @staticmethod
     def _normalize(value: str) -> str:
-        return " ".join(re.findall(r"\w+", value.casefold(), flags=re.UNICODE))
+        return " ".join(re.findall(r"\\w+", value.casefold(), flags=re.UNICODE))
 
     @staticmethod
     def _from_record(record: dict[str, Any]) -> MemoryCandidate:
@@ -81,19 +88,38 @@ class MemoryIntakeService:
             normalized = self._normalize(content)
             duplicate_ids: list[str] = []
             conflict_ids: list[str] = []
+            supersedes_ids: list[str] = []
             existing = self.memory.list(memory_type=memory_type, limit=self.comparison_limit)
             for item in existing:
                 existing_claim = item.metadata.get("dialogue_claim", {})
                 if self._normalize(item.content) == normalized:
                     duplicate_ids.append(item.memory_id)
                     continue
-                if (
+                same_slot = (
                     isinstance(existing_claim, dict)
                     and existing_claim.get("subject") == claim.subject
                     and existing_claim.get("predicate") == claim.predicate
                     and existing_claim.get("object") != claim.object
-                ):
+                )
+                if not same_slot:
+                    continue
+                if claim.temporal_relation == "past":
+                    # A past-tense value is historical evidence, not a replacement.
+                    continue
+                if claim.correction_intent or claim.temporal_relation == "current":
+                    supersedes_ids.append(item.memory_id)
+                else:
                     conflict_ids.append(item.memory_id)
+            claim_data = claim.to_dict()
+            claim_data.update({
+                "reported_at": datetime.now(timezone.utc).isoformat(),
+                "event_time": None,
+                "temporal_precision": (
+                    "relative" if claim.temporal_marker else "unspecified"
+                ),
+                "supersedes_memory_ids": supersedes_ids,
+                "temporal_policy": "preserve_history_no_automatic_overwrite",
+            })
             candidate_id = str(uuid4())
             created_at = datetime.now(timezone.utc).isoformat()
             record = self.runtime.store.create_dialogue_memory_candidate(
@@ -102,7 +128,7 @@ class MemoryIntakeService:
                 memory_type=memory_type,
                 content=content,
                 source=f"conversation:{understanding.message_id}",
-                claim=claim.to_dict(),
+                claim=claim_data,
                 duplicate_ids=duplicate_ids,
                 conflict_ids=conflict_ids,
                 created_at=created_at,
