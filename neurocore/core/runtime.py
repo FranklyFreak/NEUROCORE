@@ -34,6 +34,7 @@ from neurocore.cognition.persona import PersonaProfileService
 from neurocore.cognition.appraisal import AppraisalService
 from neurocore.tools.json_parser import JSONParser
 from neurocore.tools.system_info import SystemInfoService
+from neurocore.tools.workspace import WorkspaceService
 
 
 class NeuroCore:
@@ -226,6 +227,10 @@ class NeuroCore:
             component_id="tools.json_parser", name="JSON Parser", area="Agent Capabilities",
             component_type="service", description="Parses bounded JSON data without evaluating or executing its contents.",
         ),
+        ComponentDescriptor(
+            component_id="tools.workspace", name="Scoped Workspace", area="Agent Capabilities",
+            component_type="service", description="Reads, lists and writes allowlisted UTF-8 text files only inside a dedicated workspace; no shell or code execution.",
+        ),
     )
 
     def __init__(self, data_dir: Path, embedding_model: str | None = None) -> None:
@@ -238,6 +243,7 @@ class NeuroCore:
         self.persona = PersonaProfileService(self.data_dir, self)
         self.system_info = SystemInfoService(self.data_dir)
         self.json_parser = JSONParser()
+        self.workspace = WorkspaceService(self.data_dir / "workspace")
         self.graph = GraphService(self.registry, self.store)
         self.memory = MemoryService(self.store, self.event_bus)
         self.memory_graph = MemoryGraphService(self.memory)
