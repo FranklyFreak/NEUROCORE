@@ -58,10 +58,14 @@ class InputUnderstandingService:
         if not isinstance(message_id, str) or not message_id.strip():
             raise ValueError("message_id is required")
         normalized = " ".join(text.split())
-        categories = tuple(
+        detected = [
             name for name, patterns in self._PATTERNS.items()
             if self._matches(normalized, patterns)
-        )
+        ]
+        # A question about a proposition is not evidence that the proposition is true.
+        if "question" in detected:
+            detected = [name for name in detected if name != "fact_assertion"]
+        categories = tuple(detected)
         cues = tuple(name for name in categories)
         temporal = tuple(marker for marker in self._TEMPORAL if marker in normalized.casefold())
         question = "question" in categories
