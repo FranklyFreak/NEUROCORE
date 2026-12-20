@@ -353,6 +353,20 @@ class FileSandboxService:
         self._audit("delete", relative_path, "success", {"recursive": recursive})
         return {"path": relative_path, "deleted": True}
 
+    def _remove_staged(self, path: Path) -> None:
+        if not path.exists():
+            return
+        if path.is_dir() and not self._is_reparse_point(path):
+            shutil.rmtree(path, ignore_errors=True)
+        else:
+            path.unlink(missing_ok=True)
+
+    def _reserve_backup_name(self, destination: Path) -> Path:
+        backup = destination.with_name(destination.name + ".neurocore-backup")
+        if backup.exists():
+            raise FileSandboxError("A previous operation left a backup path; reconcile it before continuing")
+        return backup
+
     @_audit_failures
     def copy(self, source: str, destination: str, *, overwrite: bool = False) -> dict[str, Any]:
         self._begin()
@@ -364,12 +378,32 @@ class FileSandboxService:
         if dst.exists() and not overwrite:
             raise FileSandboxError("Destination exists; explicit overwrite is required")
         if dst.exists():
-            self.delete(destination, recursive=True)
+            self._ensure_safe_tree(dst)
         dst.parent.mkdir(parents=True, exist_ok=True)
-        self._check_stop()
-        self._copy_entry(src, dst)
-        self._resolve(destination, must_exist=True)
-        self._audit("copy", source, "success", {"destination": destination})
+        staged = dst.with_name(dst.name + ".neurocore-copytmp")
+        if staged.exists():
+            raise FileSandboxError("A previous copy staging path exists; reconcile it before continuing")
+        backup = None
+        try:
+            self._copy_entry(src, staged)
+            self._check_stop()
+            if dst.exists():
+                backup = self._reserve_backup_name(dst)
+                os.replace(dst, backup)
+            try:
+                os.replace(staged, dst)
+            except Exception:
+                if backup is not None and backup.exists() and not dst.exists():
+                    os.replace(backup, dst)
+                    backup = None
+                raise
+            if backup is not None:
+                self._remove_staged(backup)
+            self._resolve(destination, must_exist=True)
+        except Exception:
+            self._remove_staged(staged)
+            raise
+        self._audit("copy", source, "success", {"destination": destination, "overwritten": backup is not None})
         return {"source": source, "destination": destination, "copied": True}
 
     @_audit_failures
@@ -383,12 +417,23 @@ class FileSandboxService:
         if dst.exists() and not overwrite:
             raise FileSandboxError("Destination exists; explicit overwrite is required")
         if dst.exists():
-            self.delete(destination, recursive=True)
+            self._ensure_safe_tree(dst)
         dst.parent.mkdir(parents=True, exist_ok=True)
-        self._check_stop()
-        os.replace(src, dst)
+        backup = None
+        if dst.exists():
+            backup = self._reserve_backup_name(dst)
+            os.replace(dst, backup)
+        try:
+            self._check_stop()
+            os.replace(src, dst)
+        except Exception:
+            if backup is not None and backup.exists() and not dst.exists():
+                os.replace(backup, dst)
+            raise
+        if backup is not None:
+            self._remove_staged(backup)
         self._resolve(destination, must_exist=True)
-        self._audit("move", source, "success", {"destination": destination})
+        self._audit("move", source, "success", {"destination": destination, "overwritten": backup is not None})
         return {"source": source, "destination": destination, "moved": True}
 
     @_audit_failures
