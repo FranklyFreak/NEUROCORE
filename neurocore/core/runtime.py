@@ -25,6 +25,7 @@ from neurocore.llm.service import LLMService
 from neurocore.cognition.cycle import CognitiveCycleService
 from neurocore.conversation import ConversationService
 from neurocore.cognition.understanding import InputUnderstandingService
+from neurocore.cognition.memory_intake import MemoryIntakeService
 from neurocore.agent import AgentController
 
 
@@ -150,6 +151,11 @@ class NeuroCore:
             dependencies=("core.event_bus",),
         ),
         ComponentDescriptor(
+            component_id="cognition.memory_intake", name="Dialogue Memory Intake", area="Dialogue Cognition",
+            component_type="service", description="Creates provenance-backed memory review proposals from explicit dialogue claims; never promotes them automatically.",
+            dependencies=("cognition.input_understanding", "memory.memory_service", "core.event_bus"),
+        ),
+        ComponentDescriptor(
             component_id="agent.controller", name="Agent Controller", area="Agent Interaction",
             component_type="service", description="Validates Chronicle action proposals and dispatches explicitly approved allowlisted actions through Runtime services.",
             dependencies=(
@@ -234,6 +240,7 @@ class NeuroCore:
             ),
         )
         self.input_understanding = InputUnderstandingService()
+        self.memory_intake = MemoryIntakeService(self.memory, self)
         self.conversation = ConversationService(self.conversation_llm, self)
         self.agent_llm = LLMService(
             self.chronicle_provider, self.cognitive_context,
