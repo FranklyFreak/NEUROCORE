@@ -388,9 +388,32 @@ class NeuroCore:
                 {"provider": "ollama", "model": current.model},
             )
 
+    def request_global_stop(self) -> None:
+        """Request a safe stop across dialogue, agent, cognitive cycle and active plan."""
+        if self.conversation.is_busy:
+            self.conversation.cancel()
+        if self.agent.is_busy:
+            self.agent.cancel()
+        self.cognitive_cycle.request_stop()
+        if self.operation_ledger.available:
+            for plan in self.operation_ledger.list_plans(limit=100):
+                if plan["status"] in {"draft", "active"}:
+                    self.operation_ledger.request_stop(plan["plan_id"])
+        self.emit(
+            "runtime.stop_requested", "core.runtime",
+            "Запрошена глобальная безопасная остановка NEUROCORE",
+            {"conversation_busy": self.conversation.is_busy,
+             "agent_busy": self.agent.is_busy,
+             "execution_step_running": self.operation_ledger.has_running_steps},
+        )
+
     def close(self) -> None:
         if self._closed:
             return
+        if self.operation_ledger.has_running_steps:
+            raise RuntimeError(
+                "A plan step is still executing. Request stop and wait for its checkpoint before closing Runtime."
+            )
         if not self.agent.close(timeout=310.0):
             raise RuntimeError("Agent proposal did not stop before Runtime shutdown")
         if not self.conversation.close(timeout=310.0):
