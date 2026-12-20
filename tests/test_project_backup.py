@@ -63,6 +63,21 @@ class ProjectBackupServiceTests(unittest.TestCase):
         with self.assertRaises(ProjectBackupError):
             self.service.register_project("backups", self.service.backup_dir)
 
+    def test_backup_hash_verification_detects_modified_payload(self):
+        (self.project / "main.py").write_text("print('original')", encoding="utf-8")
+        self.service.register_project("demo", self.project)
+        result = self.service.backup_project("demo")
+        backup_path = Path(result["backup_path"])
+        temporary = backup_path.with_suffix(".tampered.zip")
+        with zipfile.ZipFile(backup_path, "r") as source, zipfile.ZipFile(temporary, "w") as target:
+            for name in source.namelist():
+                payload = source.read(name)
+                if name == "demo/main.py":
+                    payload = b"print('tampered')"
+                target.writestr(name, payload)
+        temporary.replace(backup_path)
+        self.assertEqual(self.service.verify_backup(result["backup_name"])["status"], "failed")
+
     def test_backup_verification_rejects_path_arguments(self):
         self.service.register_project("demo", self.project)
         result = self.service.backup_project("demo")
