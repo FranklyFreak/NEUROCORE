@@ -282,9 +282,9 @@ class MigrationTests(unittest.TestCase):
                 self.assertEqual(store.get_working_item(item_id)["content"], "Старый рабочий элемент")
                 self.assertEqual(
                     store._connection.execute(
-                        "SELECT COUNT(*) FROM schema_migrations WHERE version IN (8,9,10,11,12,13,14,15,16)"
+                        "SELECT COUNT(*) FROM schema_migrations WHERE version IN (8,9,10,11,12,13,14,15,16,17,18)"
                     ).fetchone()[0],
-                    9,
+                    11,
                 )
                 self.assertIn("task_id", {
                     row[1] for row in store._connection.execute("PRAGMA table_info(working_contexts)")
