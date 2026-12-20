@@ -7,7 +7,7 @@ from uuid import uuid4
 
 from PySide6.QtCore import Qt, QTimer, QDateTime, QEvent
 from PySide6.QtWidgets import (
-    QComboBox, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMainWindow,
+    QApplication, QComboBox, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMainWindow,
     QMessageBox, QPlainTextEdit, QSplitter, QTabWidget, QVBoxLayout, QWidget,
     QLineEdit, QPushButton, QFormLayout, QGroupBox, QDateTimeEdit, QCheckBox,
     QSpinBox, QDoubleSpinBox,
@@ -39,7 +39,19 @@ class MainWindow(QMainWindow):
         self.active_calls: list[dict] = []
         self._activity_summary: dict[str, dict] = {}
         self.setWindowTitle("NEUROCORE — обозреватель когнитивной системы")
-        self.resize(1500, 940)
+        screen = QApplication.primaryScreen()
+        if screen is not None:
+            available = screen.availableGeometry()
+            width = max(320, min(1500, available.width() - 32))
+            height = max(240, min(940, available.height() - 64))
+            self.setMinimumSize(min(720, width), min(480, height))
+            self.resize(width, height)
+            self.move(
+                available.x() + max(0, (available.width() - width) // 2),
+                available.y() + max(0, (available.height() - height) // 2),
+            )
+        else:
+            self.resize(1200, 800)
         self._build_ui()
         # Real keyboard/mouse interaction resets the heartbeat idle timer.
         for widget in [self, *self.findChildren(QWidget)]:
