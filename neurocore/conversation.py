@@ -236,8 +236,8 @@ class ConversationService:
                 "Кандидаты воспоминаний — только предложения на проверку, не подтверждённые знания. "
                 "Не говори, что они уже сохранены как факты:\n"
                 f"{candidate_json}\n\n"
-                f"{tool_context}"
                 f"Новое сообщение пользователя:\n{user_text}"
+                f"\n\n{tool_context}"
             )
             if not self.runtime.model_request_lock.acquire(blocking=False):
                 raise ConversationBusyError("Another Chronicle model request is already active")
