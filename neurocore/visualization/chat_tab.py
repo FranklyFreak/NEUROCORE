@@ -524,12 +524,31 @@ class ChronicleChatTab(QWidget):
         self._worker = None
         self._busy = False
         self._active_kind = None
-        last = next(item for item in reversed(plan["steps"]) if item["status"] == "succeeded")
+        completed_steps = [
+            item for item in plan["steps"]
+            if item["status"] in {"succeeded", "failed"}
+        ]
+        last = completed_steps[-1] if completed_steps else plan["steps"][0]
         succeeded = [item for item in plan["steps"] if item["status"] == "succeeded"]
-        self.status.setText(
-            f"Шаг выполнен · {len(succeeded)}/{len(plan['steps'])}. "
-            f"Результат: {last.get('result_id') or 'записан в журнал'}"
-        )
+        verification = (last.get("result") or {}).get("outcome_verification", {})
+        if last["status"] == "failed":
+            self.status.setText(
+                "Постусловие операции не подтверждено. План приостановлен. "
+                f"Проверка: {verification.get('check', 'unknown')} · "
+                f"{verification.get('error', 'сверь фактическое состояние или используй компенсацию')}."
+            )
+            self._update_controls()
+            return
+        if verification.get("status") == "unverified":
+            self.status.setText(
+                f"Шаг выполнен сервисом, но постусловие не проверено автоматически · "
+                f"{len(succeeded)}/{len(plan['steps'])}. Следующий шаг потребует отдельного подтверждения."
+            )
+        else:
+            self.status.setText(
+                f"Шаг выполнен и проверен · {len(succeeded)}/{len(plan['steps'])}. "
+                f"Результат: {last.get('result_id') or 'записан в журнал'}"
+            )
         self._advance_plan()
 
     def _on_plan_step_failed(self, error: str) -> None:
