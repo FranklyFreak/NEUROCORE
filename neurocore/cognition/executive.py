@@ -45,7 +45,10 @@ class OperationLedger:
 
     @property
     def has_running_steps(self) -> bool:
-        return self.available and self.store.has_running_execution_steps()
+        return (
+            self.available and self.store.has_table("execution_plan_steps")
+            and self.store.has_running_execution_steps()
+        )
 
     def _require_available(self) -> None:
         if not self.available:
