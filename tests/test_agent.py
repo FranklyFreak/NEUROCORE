@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 
 from neurocore.core.runtime import NeuroCore
 from neurocore.agent import AgentPolicyError
+from neurocore.tools.file_sandbox import FileSandboxService
 from neurocore.llm.contracts import LLMRequest, LLMResponse, ProviderHealth
 
 
@@ -280,6 +281,47 @@ class AgentControllerTests(unittest.TestCase):
         list_action = self.runtime.agent.propose("Покажи файлы проекта")
         listed = self.runtime.agent.execute(list_action.proposal_id, approved=True)
         self.assertEqual([item["path"] for item in listed], ["project/README.md"])
+
+    def test_semantic_router_returns_none_for_ordinary_greeting(self):
+        self.set_payload(proposal("none", {}))
+        self.assertIsNone(self.runtime.agent.propose_if_needed("Привет, как дела?"))
+
+    def test_live_capability_catalog_uses_registered_runtime_components(self):
+        catalog = self.runtime.agent.capability_catalog()
+        actions = {item["action_type"] for item in catalog}
+        self.assertIn("system.time", actions)
+        self.assertIn("file.list", actions)
+        self.assertIn("file.write", actions)
+        self.assertTrue(any(item["component_id"] == "tools.file_sandbox" for item in catalog))
+
+    def test_system_time_is_a_real_read_only_action(self):
+        self.set_payload(proposal("system.time", {}))
+        action = self.runtime.agent.propose("Который сейчас час?")
+        result = self.runtime.agent.execute_read_only(action.proposal_id)
+        self.assertIn("local_time", result)
+        self.assertIn("timezone", result)
+
+    def test_file_sandbox_write_requires_confirmation_and_read_is_read_only(self):
+        self.runtime.file_sandbox = FileSandboxService(Path(self.temp_dir.name) / "sandbox")
+        encoded = __import__("base64").b64encode(b"Chronicle file").decode("ascii")
+        self.set_payload(proposal("file.write", {
+            "path": "notes/chronicle.bin",
+            "content_base64": encoded,
+        }))
+        action = self.runtime.agent.propose("Создай файл в песочнице")
+        self.assertIn("file.write", self.runtime.agent.ALWAYS_CONFIRM_ACTIONS)
+        with self.assertRaises(AgentPolicyError):
+            self.runtime.agent.execute(action.proposal_id, approved=False)
+        written = self.runtime.agent.execute(action.proposal_id, approved=True)
+        self.assertEqual(written["size_bytes"], len(b"Chronicle file"))
+
+        self.set_payload(proposal("file.read", {"path": "notes/chronicle.bin"}))
+        read_action = self.runtime.agent.propose("Прочитай файл из песочницы")
+        read_result = self.runtime.agent.execute_read_only(read_action.proposal_id)
+        self.assertEqual(
+            __import__("base64").b64decode(read_result["content_base64"]),
+            b"Chronicle file",
+        )
 
     def test_project_backup_action_requires_confirmation_and_verifies_archive(self):
         project = Path(self.temp_dir.name) / "backup-project"
