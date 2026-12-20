@@ -271,9 +271,10 @@ class ExecutionPlanService:
             if set(raw) - allowed_step_keys:
                 raise PlanPolicyError("Plan step contains unsupported fields")
             dependencies = raw.get("depends_on", [index - 1] if index else [])
-            if not isinstance(dependencies, list) or len(set(dependencies)) != len(dependencies) or any(
-                not isinstance(dep, int) or isinstance(dep, bool) or dep < 0 or dep >= index for dep in dependencies
-            ):
+            if (not isinstance(dependencies, list)
+                    or any(not isinstance(dep, int) or isinstance(dep, bool) or dep < 0 or dep >= index
+                           for dep in dependencies)
+                    or len(set(dependencies)) != len(dependencies)):
                 raise PlanPolicyError("Step dependencies must reference earlier step indexes")
             proposal_data = {
                 "action_type": raw.get("action_type"),
