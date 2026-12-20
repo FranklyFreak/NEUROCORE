@@ -147,6 +147,8 @@ class MemoryIntakeService:
         unsafe_source = (
             heuristic.contains_question
             or "hypothesis_or_opinion" in heuristic.categories
+            or "intention_or_command" in heuristic.categories
+            or "emotion" in heuristic.categories
             or "quotation" in heuristic.categories
             or (
                 heuristic.contains_negation
