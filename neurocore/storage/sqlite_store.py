@@ -1131,17 +1131,19 @@ class SQLiteStore:
                 expected = [
                     (item["position"], item["action_type"], item["arguments"],
                      item["intent"], item["rationale"], item["expected_effect"],
-                     item["risk"], item["dependencies"])
+                     item["risk"], item["dependencies"], item.get("compensation_for_step_id"))
                     for item in steps
                 ]
                 actual = [
                     (item["position"], item["action_type"], item["arguments"],
                      item["intent"], item["rationale"], item["expected_effect"],
-                     item["risk"], item["dependencies"])
+                     item["risk"], item["dependencies"], item.get("compensation_for_step_id"))
                     for item in existing["steps"]
                 ]
-                if (existing["intent"] == plan["intent"] and expected == actual
-                        and existing["created_by"] == plan["created_by"]):
+                if (existing["intent"] == plan["intent"]
+                        and existing["rationale"] == plan.get("rationale", "")
+                        and existing["expected_outcome"] == plan.get("expected_outcome", "")
+                        and expected == actual and existing["created_by"] == plan["created_by"]):
                     return existing
                 raise ValueError("Execution plan idempotency key was reused with a different payload")
             self._connection.execute("BEGIN IMMEDIATE")
