@@ -29,6 +29,7 @@ class _ChatWorker(QRunnable):
         tool_result = None
         executed_action = None
         try:
+            self.runtime.file_sandbox.reset_stop()
             # Route every user turn before the conversational reply. The live
             # Runtime capability catalog, not prompt-snapshot truncation, is authoritative.
             try:
