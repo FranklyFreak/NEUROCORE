@@ -1,7 +1,8 @@
 """Read-only, bounded snapshots assembled only through public core services."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+import json
 from typing import Any
 
 
@@ -58,20 +59,47 @@ class CognitiveContextBuilder:
             return value
         return value[: self.text_limit] + "…"
 
-    def build(self, query: str) -> ContextSnapshot:
+    def build(self, query: str, *, max_chars: int | None = None) -> ContextSnapshot:
         query = query.strip()
         current = self.runtime.working_memory.get_current_context()
         from neurocore import __version__
         provider = getattr(self.runtime, "chronicle_provider", None)
         provider_config = getattr(provider, "config", None)
         model_tag = getattr(provider_config, "model", None) or None
+        profile_facts = []
+        try:
+            for memory in self.runtime.memory.list(memory_type="semantic", limit=200):
+                tags = set(getattr(memory, "tags", ()))
+                metadata = getattr(memory, "metadata", {})
+                claim = metadata.get("dialogue_claim", {}) if isinstance(metadata, dict) else {}
+                if "user_confirmed" not in tags or not isinstance(claim, dict):
+                    continue
+                subject = str(claim.get("subject", "")).casefold().strip()
+                predicate = str(claim.get("predicate", "")).casefold().strip()
+                if subject in {"user", "пользователь", "я", "speaker", "пользователь системы"} or predicate in {
+                    "user_name", "имя пользователя", "name", "роль пользователя", "creator_role",
+                }:
+                    profile_facts.append({
+                        "memory_id": memory.memory_id,
+                        "claim": claim,
+                        "source": memory.source,
+                        "content": self._clip(memory.content)[:500],
+                    })
+                    if len(profile_facts) >= 12:
+                        break
+        except Exception:
+            profile_facts = []
         system_identity = {
             "platform": "NEUROCORE",
             "platform_version": __version__,
             "agent_name": "Хроника",
             "agent_role": "виртуальный когнитивный агент, работающий внутри NEUROCORE",
             "model_tag": model_tag,
+            "user_profile": profile_facts,
             "identity_rules": [
+                "Используй сведения о пользователе только из user_profile и только при наличии подтверждённой записи.",
+                "Если профиль не содержит имени или роли, прямо скажи, что эти сведения пока неизвестны.",
+                "Не выводи личность или роль пользователя из имени аккаунта, контекста разработки или догадок.",
                 "Хроника — имя агента, а не название языковой модели.",
                 "NEUROCORE — когнитивная платформа, а не имя агента.",
                 "model_tag — технический идентификатор подключённой модели, а не имя агента.",
@@ -306,7 +334,8 @@ class CognitiveContextBuilder:
                 "via_link_id": entry.get("via_link_id"),
             })
 
-        return ContextSnapshot(            system_identity=system_identity,
+        snapshot = ContextSnapshot(
+            system_identity=system_identity,
             system_state=system_state,
             current_context=context_data,
             working_items=tuple(working_items),
@@ -316,3 +345,52 @@ class CognitiveContextBuilder:
             associations=tuple(associations),
             concept_evidence=tuple(concept_evidence),
         )
+        return self._fit_snapshot(snapshot, max_chars)
+
+    @staticmethod
+    def _fit_snapshot(snapshot: ContextSnapshot, max_chars: int | None) -> ContextSnapshot:
+        """Fit optional evidence into a deterministic budget while preserving system identity."""
+        if max_chars is None:
+            return snapshot
+        if not isinstance(max_chars, int) or max_chars < 512:
+            raise ValueError("max_chars must be an integer >= 512")
+
+        def serialized_size(value: ContextSnapshot) -> int:
+            return len(json.dumps(value.to_dict(), ensure_ascii=False, separators=(",", ":")))
+
+        current = snapshot
+        while serialized_size(current) > max_chars:
+            if current.concept_evidence:
+                current = replace(current, concept_evidence=current.concept_evidence[:-1])
+                continue
+            if current.associations:
+                current = replace(current, associations=current.associations[:-1])
+                continue
+            if current.retrieved_memories:
+                current = replace(current, retrieved_memories=current.retrieved_memories[:-1])
+                continue
+            if current.working_items:
+                current = replace(current, working_items=current.working_items[:-1])
+                continue
+            state = dict(current.system_state)
+            for key in ("pending_dialogue_memory_candidates", "registered_concepts",
+                        "registered_components", "open_tasks", "active_goals", "active_contexts"):
+                values = state.get(key)
+                if isinstance(values, list) and values:
+                    state[key] = values[:-1]
+                    current = replace(current, system_state=state)
+                    break
+            else:
+                if current.system_identity.get("user_profile"):
+                    identity = dict(current.system_identity)
+                    identity["user_profile"] = identity["user_profile"][:-1]
+                    current = replace(current, system_identity=identity)
+                elif current.current_context is not None:
+                    current = replace(current, current_context=None)
+                elif current.task is not None:
+                    current = replace(current, task=None)
+                elif current.goal is not None:
+                    current = replace(current, goal=None)
+                else:
+                    break
+        return current
