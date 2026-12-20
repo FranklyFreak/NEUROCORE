@@ -394,6 +394,7 @@ class NeuroCore:
             self.conversation.cancel()
         if self.agent.is_busy:
             self.agent.cancel()
+        self.memory_intake.cancel_extraction()
         self.cognitive_cycle.request_stop()
         if self.operation_ledger.available:
             for plan in self.operation_ledger.list_plans(limit=100):
