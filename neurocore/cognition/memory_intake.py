@@ -195,6 +195,8 @@ class MemoryIntakeService:
                 )
             finally:
                 self.runtime.model_request_lock.release()
+            if not isinstance(response.text, str) or len(response.text) > 30000:
+                raise ValueError("Chronicle extraction response exceeds the configured size limit")
             payload_text = response.text.strip()
             if payload_text.startswith("```"):
                 payload_text = payload_text.split("\n", 1)[-1]
