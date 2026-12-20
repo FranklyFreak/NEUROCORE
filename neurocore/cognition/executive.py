@@ -247,6 +247,18 @@ class OutcomeEvaluator:
                 observed = self.runtime.workspace.read_text(args["path"])
                 valid = observed == args["content"]
                 return {"status": "verified" if valid else "failed", "check": "workspace_file_written"}
+            if action == "backup.list":
+                observed = self.runtime.project_backups.list_backups(project=args.get("project"))
+                valid = result == observed
+                return {"status": "verified" if valid else "failed", "check": "backup_listing"}
+            if action == "backup.verify":
+                observed = self.runtime.project_backups.verify_backup(args["backup_name"])
+                valid = observed.get("status") == "verified" and result == observed
+                return {"status": "verified" if valid else "failed", "check": "backup_integrity"}
+            if action == "backup.create":
+                observed = self.runtime.project_backups.verify_backup(result["backup_name"])
+                valid = observed.get("status") == "verified" and result.get("verification") == "verified"
+                return {"status": "verified" if valid else "failed", "check": "backup_created_and_verified"}
         except Exception as exc:
             return {
                 "status": "failed", "check": "runtime_postcondition",
