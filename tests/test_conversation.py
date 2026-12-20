@@ -92,6 +92,54 @@ class ConversationServiceTests(unittest.TestCase):
         self.assertIn("understanding", completed["data"])
         self.assertIn("episodic_memory", completed["data"]["understanding"]["categories"])
 
+    def test_explicit_fact_creates_review_proposal_not_memory_write(self):
+        before = list(self.runtime.memory.list())
+        self.runtime.conversation.send("Меня зовут Валера.")
+        candidates = [
+            event for event in self.runtime.store.recent_events(50)
+            if event["event_type"] == "memory.candidate_proposed"
+        ]
+        self.assertEqual(len(candidates), 1)
+        data = candidates[0]["data"]
+        self.assertEqual(data["status"], "pending_review")
+        self.assertTrue(data["review_required"])
+        self.assertEqual(data["source"].split(":")[0], "conversation")
+        self.assertEqual(data["structured_claim"]["object"], "Валера")
+        self.assertEqual(self.runtime.memory.list(), before)
+
+    def test_question_and_hypothesis_do_not_create_memory_proposals(self):
+        self.runtime.conversation.send("Меня зовут Валера?")
+        self.runtime.conversation.send("Думаю, я живу в Берлине.")
+        candidates = [
+            event for event in self.runtime.store.recent_events(100)
+            if event["event_type"] == "memory.candidate_proposed"
+        ]
+        self.assertEqual(candidates, [])
+
+    def test_memory_candidate_reports_exact_duplicate_and_structured_conflict(self):
+        duplicate = self.runtime.memory.create(
+            "semantic", "Меня зовут Валера.", "test:duplicate",
+        )
+        conflict = self.runtime.memory.create(
+            "semantic", "Меня зовут Алексей.", "test:conflict",
+            metadata={"dialogue_claim": {
+                "subject": "user", "predicate": "name", "object": "Алексей",
+            }},
+        )
+        self.runtime.conversation.send("Меня зовут Валера.")
+        candidate = next(
+            event["data"] for event in self.runtime.store.recent_events(100)
+            if event["event_type"] == "memory.candidate_proposed"
+        )
+        self.assertIn(duplicate.memory_id, candidate["duplicate_memory_ids"])
+        self.assertIn(conflict.memory_id, candidate["possible_conflict_memory_ids"])
+        self.assertEqual(candidate["status"], "pending_review")
+
+    def test_memory_intake_is_registered_as_real_component(self):
+        ids = {item.component_id for item in self.runtime.registry.all()}
+        self.assertIn("cognition.memory_intake", ids)
+        self.runtime.registry.validate_dependencies()
+
     def test_input_understanding_is_registered_as_real_component(self):
         ids = {item.component_id for item in self.runtime.registry.all()}
         self.assertIn("cognition.input_understanding", ids)
