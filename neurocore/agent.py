@@ -251,7 +251,7 @@ class AgentController:
             return "cognition.feedback"
         return None
 
-    def capability_catalog(self) -> list[dict[str, str]]:
+    def capability_catalog(self) -> list[dict[str, object]]:
         """Build the model-visible catalog from the live Runtime registry, not a truncated prompt snapshot."""
         registered = {item.component_id for item in self.runtime.registry.all()}
         catalog = []
@@ -718,10 +718,7 @@ class AgentController:
                 raise AgentPolicyError("Proposal is missing, expired or already consumed")
             if automatic_read_only and proposal.action_type not in self.READ_ONLY_ACTIONS:
                 raise AgentPolicyError("Automatic execution is restricted to read-only capabilities")
-            if not approved and (
-                proposal.action_type in self.ALWAYS_CONFIRM_ACTIONS
-                or proposal.action_type not in self._auto_allowed
-            ):
+            if not approved and self.requires_confirmation(proposal.action_type):
                 raise AgentPolicyError("This action requires explicit user approval")
             self._pending.pop(proposal_id, None)
         if not self.runtime.chronicle_connected:
