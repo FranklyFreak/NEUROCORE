@@ -156,6 +156,8 @@ class ConversationServiceTests(unittest.TestCase):
         replayed = self.runtime.memory_intake.review(candidate.candidate_id, "accepted")
         self.assertEqual(replayed.promoted_memory_id, reviewed.promoted_memory_id)
         self.assertEqual(len(self.runtime.memory.list()), 1)
+        with self.assertRaises(ValueError):
+            self.runtime.memory_intake.review(candidate.candidate_id, "rejected")
 
     def test_dialogue_candidate_can_be_deferred_then_rejected_without_memory_write(self):
         self.runtime.conversation.send("Меня зовут Валера.")
