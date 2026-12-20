@@ -21,6 +21,9 @@ env/
 .coverage
 htmlcov/
 
+# Runtime-owned project sandbox (user files must not be committed)
+/sandbox/
+
 # Local databases and backups
 *.sqlite
 *.sqlite3
