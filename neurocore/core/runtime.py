@@ -231,6 +231,7 @@ class NeuroCore:
                 "Не выдумывай воспоминания, связи, цели, задачи или события. "
                 "Не утверждай, что изменил состояние системы. Не выполняй и не предлагай исполнять команды."
             ),
+            component_id="llm.llm_service",
         )
         self.cognitive_cycle = CognitiveCycleService(
             self, self.llm, self.event_bus,
@@ -264,6 +265,7 @@ class NeuroCore:
                 "Изменения состояния выполняются только отдельным режимом предложения действия через AgentController; "
                 "не утверждай, что действие выполнено, пока Runtime не вернул подтверждённый результат."
             ),
+            component_id="llm.conversation_service",
         )
         self.input_understanding = InputUnderstandingService()
         self.memory_candidate_query = MemoryCandidateQueryService(self.store)
@@ -281,6 +283,7 @@ class NeuroCore:
                 "Возвращай только JSON по схеме запроса, без Markdown и текста вне JSON."
             ),
             max_prompt_chars=20000,
+            component_id="llm.agent_proposal_service",
         )
         self.agent = AgentController(self, self.agent_llm)
         self.operation_ledger = OperationLedger(self)

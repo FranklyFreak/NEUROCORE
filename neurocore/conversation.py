@@ -6,7 +6,6 @@ from datetime import datetime, timezone
 from threading import Event, RLock
 from typing import Callable
 from uuid import uuid4
-from neurocore.core.tracing import component_call
 
 from neurocore.llm.service import LLMService
 from neurocore.cognition.understanding import InputUnderstandingService
@@ -160,8 +159,7 @@ class ConversationService:
 
             interpretation = self.understanding.understand(user_text, user_message_id)
             import json
-            with component_call(self.runtime, self.COMPONENT_ID, "cognition.memory_intake", "propose_candidates"):
-                candidate_proposals = self.runtime.memory_intake.propose(interpretation)
+            candidate_proposals = self.runtime.memory_intake.propose(interpretation)
             candidate_json = json.dumps(
                 [candidate.to_dict() for candidate in candidate_proposals],
                 ensure_ascii=False, sort_keys=True,
@@ -184,11 +182,10 @@ class ConversationService:
             if not self.runtime.model_request_lock.acquire(blocking=False):
                 raise ConversationBusyError("Another Chronicle model request is already active")
             try:
-                with component_call(self.runtime, self.COMPONENT_ID, "llm.conversation_service", "generate_reply"):
-                    response = self.llm.generate(
-                        prompt, request_id=request_id, cancel_event=cancel_event,
-                        on_delta=on_delta,
-                    )
+                response = self.llm.generate(
+                    prompt, request_id=request_id, cancel_event=cancel_event,
+                    on_delta=on_delta,
+                )
             finally:
                 self.runtime.model_request_lock.release()
 
