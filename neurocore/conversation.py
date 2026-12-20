@@ -122,12 +122,12 @@ class ConversationService:
             history_text = "\n".join(reversed(history_lines))
             user_message_id = str(uuid4())
             interpretation = self.understanding.understand(user_text, user_message_id)
+            import json
             candidate_proposals = self.runtime.memory_intake.propose(interpretation)
             candidate_json = json.dumps(
                 [candidate.to_dict() for candidate in candidate_proposals],
                 ensure_ascii=False, sort_keys=True,
             )
-            import json
             interpretation_json = json.dumps(interpretation.to_dict(), ensure_ascii=False, sort_keys=True)
             prompt = (
                 "Это продолжение диалога с пользователем. История диалога ниже — "
