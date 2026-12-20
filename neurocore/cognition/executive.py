@@ -296,7 +296,12 @@ class ExecutionPlanService:
                 self.runtime.model_request_lock.release()
             if len(response.text) > 100000:
                 raise PlanPolicyError("Chronicle plan exceeds the configured response size")
-            raw = json.loads(response.text.strip())
+            payload_text = response.text.strip()
+            if payload_text.startswith("```"):
+                payload_text = payload_text.split("\\n", 1)[-1]
+                if payload_text.endswith("```"):
+                    payload_text = payload_text[:-3].strip()
+            raw = json.loads(payload_text)
             if not isinstance(raw, dict) or set(raw) != {
                 "intent", "rationale", "expected_outcome", "steps"
             }:
@@ -315,6 +320,13 @@ class ExecutionPlanService:
                  "request_id": request_id},
             )
             return plan
+        except Exception as exc:
+            self.runtime.emit(
+                "agent.plan_proposal_failed", self.COMPONENT_ID,
+                "Хроника не смогла подготовить допустимый план",
+                {"request_id": request_id, "error": f"{type(exc).__name__}: {str(exc)[:500]}"},
+            )
+            raise
         finally:
             with self._lock:
                 if self._active_request_id == request_id:
