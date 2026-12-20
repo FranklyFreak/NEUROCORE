@@ -89,6 +89,7 @@ class ConversationServiceTests(unittest.TestCase):
         self.assertIn('"system.time"', prompt)
         self.assertIn('"file.write_text"', prompt)
         self.assertIn('"file.list"', prompt)
+        self.assertNotIn("workspace.list", prompt)
 
     def test_chat_uses_actual_read_only_tool_result_as_data(self):
         self.runtime.conversation.send(
