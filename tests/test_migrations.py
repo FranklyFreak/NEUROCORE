@@ -238,6 +238,7 @@ class MigrationTests(unittest.TestCase):
             connection.execute("DROP TABLE task_interruptions")
             connection.execute("DROP TABLE tasks")
             connection.execute("DROP TABLE schema_migrations")
+            connection.execute("DROP TABLE IF EXISTS dialogue_memory_candidates")
             _downgrade_route_table_to_v9(connection)
             _downgrade_memory_links_to_v10(connection)
             connection.execute("UPDATE metadata SET value='7' WHERE key='schema_version'")
@@ -342,6 +343,7 @@ class MigrationTests(unittest.TestCase):
             try:
                 _downgrade_route_table_to_v9(connection)
                 _downgrade_memory_links_to_v10(connection)
+                connection.execute("DROP TABLE IF EXISTS dialogue_memory_candidates")
                 connection.execute("DELETE FROM schema_migrations WHERE version>=10")
                 connection.execute("UPDATE metadata SET value='9' WHERE key='schema_version'")
                 connection.commit()
@@ -922,7 +924,8 @@ class MigrationTests(unittest.TestCase):
         with TemporaryDirectory() as temp:
             data_dir = Path(temp)
             path, link_id = self._create_schema14_database_with_association(data_dir)
-            store = SQLiteStore(path)
+            with patch.object(SQLiteStore, "SCHEMA_VERSION", 15):
+                store = SQLiteStore(path)
             try:
                 self.assertEqual(
                     store._connection.execute(
