@@ -135,6 +135,59 @@ class ConversationServiceTests(unittest.TestCase):
         self.assertIn(conflict.memory_id, candidate["possible_conflict_memory_ids"])
         self.assertEqual(candidate["status"], "pending_review")
 
+    def test_dialogue_candidate_persists_and_can_be_explicitly_accepted(self):
+        self.runtime.conversation.send("Меня зовут Валера.")
+        candidate = self.runtime.memory_intake.list_pending()[0]
+        self.assertEqual(candidate.status, "pending_review")
+        self.assertEqual(self.runtime.memory.list(), [])
+
+        reviewed = self.runtime.memory_intake.review(candidate.candidate_id, "accepted")
+        self.assertEqual(reviewed.status, "accepted")
+        self.assertIsNotNone(reviewed.promoted_memory_id)
+        memory = self.runtime.memory.get(reviewed.promoted_memory_id)
+        self.assertEqual(memory.content, "Меня зовут Валера.")
+        self.assertEqual(memory.source, f"conversation:{candidate.message_id}")
+        self.assertEqual(memory.metadata["dialogue_claim"]["object"], "Валера")
+        self.assertEqual(memory.metadata["dialogue_candidate_id"], candidate.candidate_id)
+        self.assertIn("user_confirmed", memory.tags)
+        self.assertEqual(self.runtime.memory_intake.list_pending(), ())
+
+        # Replaying the same acceptance is idempotent and cannot create a second memory.
+        replayed = self.runtime.memory_intake.review(candidate.candidate_id, "accepted")
+        self.assertEqual(replayed.promoted_memory_id, reviewed.promoted_memory_id)
+        self.assertEqual(len(self.runtime.memory.list()), 1)
+
+    def test_dialogue_candidate_can_be_deferred_then_rejected_without_memory_write(self):
+        self.runtime.conversation.send("Меня зовут Валера.")
+        candidate = self.runtime.memory_intake.list_pending()[0]
+        deferred = self.runtime.memory_intake.review(candidate.candidate_id, "deferred")
+        self.assertEqual(deferred.status, "deferred")
+        self.assertEqual(len(self.runtime.memory_intake.list_pending()), 1)
+        rejected = self.runtime.memory_intake.review(candidate.candidate_id, "rejected")
+        self.assertEqual(rejected.status, "rejected")
+        self.assertEqual(self.runtime.memory.list(), [])
+        self.assertEqual(self.runtime.memory_intake.list_pending(), ())
+
+    def test_dialogue_candidate_and_review_survive_runtime_restart(self):
+        self.runtime.conversation.send("Меня зовут Валера.")
+        candidate = self.runtime.memory_intake.list_pending()[0]
+        data_dir = Path(self.temp_dir.name)
+        self.runtime.close()
+        self.runtime = NeuroCore(data_dir)
+        restored = self.runtime.memory_intake.get(candidate.candidate_id)
+        self.assertEqual(restored.status, "pending_review")
+        accepted = self.runtime.memory_intake.review(candidate.candidate_id, "accepted")
+        self.assertEqual(self.runtime.memory.get(accepted.promoted_memory_id).content, "Меня зовут Валера.")
+
+    def test_context_builder_exposes_only_real_pending_dialogue_candidates(self):
+        self.runtime.conversation.send("Меня зовут Валера.")
+        candidate = self.runtime.memory_intake.list_pending()[0]
+        snapshot = self.runtime.cognitive_context.build("проверить память").to_dict()
+        visible = snapshot["system_state"]["pending_dialogue_memory_candidates"]
+        self.assertEqual(len(visible), 1)
+        self.assertEqual(visible[0]["candidate_id"], candidate.candidate_id)
+        self.assertEqual(visible[0]["status"], "pending_review")
+
     def test_memory_intake_is_registered_as_real_component(self):
         ids = {item.component_id for item in self.runtime.registry.all()}
         self.assertIn("cognition.memory_intake", ids)
