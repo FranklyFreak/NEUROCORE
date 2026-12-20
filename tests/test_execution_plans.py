@@ -113,6 +113,7 @@ class ExecutionPlanTests(unittest.TestCase):
             actor="user:test", note="Проверил состояние: задача не создана.",
         )
         self.assertEqual(resolved["steps"][0]["status"], "failed")
+        self.assertEqual(resolved["steps"][0]["result"]["outcome_verification"]["status"], "human_confirmed_failed")
         self.assertEqual(self.runtime.tasks.list_tasks(), [])
 
     def test_explicit_compensation_step_can_reverse_a_successful_reversible_change(self):
