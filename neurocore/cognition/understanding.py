@@ -1,0 +1,84 @@
+"""Conservative, auditable dialogue-cue extraction.
+
+This is not an LLM and does not claim semantic certainty. It detects explicit
+linguistic signals and exposes ambiguity so the conversational model can reason
+with the original utterance rather than silently treating a guess as fact.
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import asdict, dataclass
+from typing import Any
+
+
+@dataclass(frozen=True, slots=True)
+class MessageUnderstanding:
+    message_id: str
+    categories: tuple[str, ...]
+    cues: tuple[str, ...]
+    temporal_markers: tuple[str, ...]
+    contains_negation: bool
+    contains_question: bool
+    confidence: float
+    policy: str = "heuristic_cues_not_verified_facts"
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+class InputUnderstandingService:
+    """Extracts conservative dialogue cues without writing cognitive state."""
+
+    COMPONENT_ID = "cognition.input_understanding"
+    _PATTERNS = {
+        "question": (r"\?", r"\b(кто|что|где|когда|почему|зачем|как|какой|сколько|ли|можно ли|правда ли)\b"),
+        "correction": (r"\b(нет,|не так|ошибка|исправ(ь|ляю)|на самом деле|я имел в виду|точнее)\b",),
+        "preference_or_rule": (r"\b(предпочитаю|мне нравится|мне не нравится|люблю|не люблю|всегда|никогда|запомни|правило)\b",),
+        "intention_or_command": (r"\b(хочу|планирую|собираюсь|давай|сделай|создай|удали|запусти|останови|приступай)\b",),
+        "emotion": (r"\b(рад|рада|грустно|злюсь|боюсь|страшно|счастлив|счастлива|горжусь|скучаю|чувствую)\b",),
+        "hypothesis_or_opinion": (r"\b(думаю|кажется|возможно|наверное|полагаю|предполагаю|по-моему|мне кажется)\b",),
+        "episodic_memory": (r"\b(помню|вчера|позавчера|раньше|когда-то|в прошлом году|тогда|однажды|в первый раз)\b",),
+        "quotation": (r"[«»“”]", r"(^|\s)[\"'][^\n]{2,}[\"']"),
+        "fact_assertion": (r"\b(меня зовут|я работаю|я живу|у меня есть|это произошло|мы сделали|я создал|я создала|я родился|я родилась)\b",),
+    }
+    _TEMPORAL = (
+        "сегодня", "вчера", "позавчера", "завтра", "раньше", "теперь",
+        "сейчас", "потом", "однажды", "недавно", "давно", "в прошлом году",
+        "на прошлой неделе", "в следующий раз",
+    )
+    _NEGATION = re.compile(r"\b(не|нет|ни|никогда|без|нельзя|not|never|no|without)\b", re.I)
+
+    @staticmethod
+    def _matches(text: str, patterns: tuple[str, ...]) -> bool:
+        return any(re.search(pattern, text, re.I | re.UNICODE) for pattern in patterns)
+
+    def understand(self, text: str, message_id: str) -> MessageUnderstanding:
+        if not isinstance(text, str) or not text.strip():
+            raise ValueError("A non-empty message is required")
+        if not isinstance(message_id, str) or not message_id.strip():
+            raise ValueError("message_id is required")
+        normalized = " ".join(text.split())
+        categories = tuple(
+            name for name, patterns in self._PATTERNS.items()
+            if self._matches(normalized, patterns)
+        )
+        cues = tuple(name for name in categories)
+        temporal = tuple(marker for marker in self._TEMPORAL if marker in normalized.casefold())
+        question = "question" in categories
+        negation = bool(self._NEGATION.search(normalized))
+        # Multiple competing signals and no explicit signal are deliberately low confidence.
+        if not categories:
+            confidence = 0.2
+        elif len(categories) == 1:
+            confidence = 0.72
+        else:
+            confidence = max(0.35, 0.72 - 0.08 * (len(categories) - 1))
+        return MessageUnderstanding(
+            message_id=message_id,
+            categories=categories or ("ambiguous_or_unclassified",),
+            cues=cues,
+            temporal_markers=temporal,
+            contains_negation=negation,
+            contains_question=question,
+            confidence=round(confidence, 2),
+        )
