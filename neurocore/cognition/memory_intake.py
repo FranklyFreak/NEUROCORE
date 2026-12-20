@@ -58,7 +58,7 @@ class MemoryIntakeService:
 
     @staticmethod
     def _normalize(value: str) -> str:
-        return " ".join(re.findall(r"\\w+", value.casefold(), flags=re.UNICODE))
+        return " ".join(re.findall(r"\w+", value.casefold(), flags=re.UNICODE))
 
     @staticmethod
     def _from_record(record: dict[str, Any]) -> MemoryCandidate:
