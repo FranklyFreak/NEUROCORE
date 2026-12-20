@@ -90,5 +90,20 @@ class InputUnderstandingServiceTests(unittest.TestCase):
         self.assertEqual(current.claims[0].temporal_relation, "current")
         self.assertEqual(past.claims[0].temporal_relation, "past")
 
+
+    def test_explicit_positive_and_negative_preferences_are_typed_claims(self):
+        positive = self.service.understand("Я люблю кофе.", "preference-positive")
+        negative = self.service.understand("Я не люблю кофе.", "preference-negative")
+        self.assertEqual(positive.claims[0].predicate, "likes")
+        self.assertEqual(positive.claims[0].polarity, "positive")
+        self.assertEqual(negative.claims[0].predicate, "likes")
+        self.assertEqual(negative.claims[0].polarity, "negative")
+        self.assertTrue(negative.contains_negation)
+
+    def test_unmatched_negated_statement_is_not_promoted_to_a_claim(self):
+        result = self.service.understand("Я не живу в Риге.", "negative-unmatched")
+        self.assertTrue(result.contains_negation)
+        self.assertEqual(result.claims, ())
+
 if __name__ == "__main__":
     unittest.main()
