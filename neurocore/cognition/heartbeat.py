@@ -103,7 +103,7 @@ class HeartbeatService:
             self._last_activity = now
             self._idle_cycle_consumed = False
             active = self.runtime.autonomy_scheduler.is_active
-            should_log = now - self._last_activity_event_at >= 30.0 or active
+            should_log = now - self._last_activity_event_at >= 30.0
             if should_log:
                 self._last_activity_event_at = now
             self._wake.set()
