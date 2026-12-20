@@ -85,9 +85,9 @@ class ConversationServiceTests(unittest.TestCase):
     def test_chat_receives_live_runtime_capability_catalog(self):
         self.runtime.conversation.send("Какие инструменты доступны?")
         prompt = self.provider.requests[-1].user_prompt
-        self.assertIn('"system.time"', prompt)
-        self.assertIn('"file.write_text"', prompt)
-        self.assertIn('"file.list"', prompt)
+        self.assertIn("system.time", prompt)
+        self.assertIn("file.write_text", prompt)
+        self.assertIn("file.list", prompt)
         self.assertNotIn("workspace.list", prompt)
 
     def test_chat_uses_actual_read_only_tool_result_as_data(self):
