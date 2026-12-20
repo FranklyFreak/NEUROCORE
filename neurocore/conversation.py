@@ -57,7 +57,11 @@ class ConversationService:
         if not isinstance(max_persisted_messages, int) or not 2 <= max_persisted_messages <= 100000:
             raise ValueError("max_persisted_messages must be between 2 and 100000")
         self.max_persisted_messages = max_persisted_messages
-        restored = self.runtime.store.list_conversation_messages(limit=max_turns * 2)
+        self._history_persistence_enabled = self.runtime.store.has_table("conversation_messages")
+        restored = (
+            self.runtime.store.list_conversation_messages(limit=max_turns * 2)
+            if self._history_persistence_enabled else []
+        )
         self._messages: list[ChatMessage] = [
             ChatMessage(
                 message_id=item["message_id"], role=item["role"],
@@ -86,7 +90,10 @@ class ConversationService:
             if self._active_request_id is not None:
                 raise ConversationBusyError("Cannot clear conversation during an active request")
             self._messages.clear()
-            count = self.runtime.store.clear_conversation_messages()
+            count = (
+                self.runtime.store.clear_conversation_messages()
+                if self._history_persistence_enabled else len(self._messages)
+            )
         self.runtime.emit(
             "conversation.history_cleared", self.COMPONENT_ID,
             "История диалога с Хроникой очищена", {"deleted_messages": count},
@@ -168,6 +175,8 @@ class ConversationService:
                 str(uuid4()), "assistant", response.text,
                 datetime.now(timezone.utc).isoformat(),
             )
+            if not self._history_persistence_enabled:
+                raise RuntimeError("Persistent conversation history schema is unavailable")
             self.runtime.store.append_conversation_messages(
                 [
                     {
