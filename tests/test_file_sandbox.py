@@ -1,0 +1,96 @@
+"""Security and behavior tests for Chronicle's project-scoped file sandbox."""
+import base64
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+from neurocore.tools.file_sandbox import FileSandboxService, FileSandboxError
+
+
+class FileSandboxServiceTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = TemporaryDirectory()
+        self.root = Path(self.temp.name) / "sandbox"
+        self.audit = Path(self.temp.name) / "audit.jsonl"
+        self.service = FileSandboxService(self.root, audit_path=self.audit)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def test_create_read_and_list_binary_file(self):
+        payload = bytes(range(256)) + b"\x00\xff"
+        result = self.service.write("assets/blob.bin", base64.b64encode(payload).decode("ascii"))
+        self.assertEqual(result["size_bytes"], len(payload))
+        read = self.service.read("assets/blob.bin")
+        self.assertEqual(base64.b64decode(read["content_base64"]), payload)
+        self.assertEqual(read["encoding"], "base64")
+        entries = self.service.list_entries("assets")
+        self.assertEqual([item["path"] for item in entries], ["assets/blob.bin"])
+        self.assertEqual(self.service.stat("assets/blob.bin")["kind"], "file")
+
+    def test_mkdir_copy_move_rename_and_delete(self):
+        self.service.mkdir("src")
+        self.service.write("src/a.dat", base64.b64encode(b"payload").decode("ascii"))
+        self.service.copy("src", "copy")
+        self.assertEqual(
+            base64.b64decode(self.service.read("copy/a.dat")["content_base64"]),
+            b"payload",
+        )
+        self.service.move("copy/a.dat", "copy/b.dat")
+        self.service.rename("copy/b.dat", "renamed.bin")
+        self.assertTrue(self.service.stat("copy/renamed.bin")["is_file"])
+        self.service.delete("copy", recursive=True)
+        self.assertFalse((self.root / "copy").exists())
+
+    def test_existing_file_requires_explicit_overwrite(self):
+        encoded = base64.b64encode(b"first").decode("ascii")
+        self.service.write("note.txt", encoded)
+        with self.assertRaises(FileSandboxError):
+            self.service.write("note.txt", base64.b64encode(b"second").decode("ascii"))
+        self.service.write("note.txt", base64.b64encode(b"second").decode("ascii"), overwrite=True)
+        self.assertEqual(base64.b64decode(self.service.read("note.txt")["content_base64"]), b"second")
+
+    def test_rejects_absolute_traversal_and_drive_paths(self):
+        for path in ("../outside.txt", "/etc/passwd", "C:\\Windows\\win.ini", "\\\\server\\share\\x"):
+            with self.subTest(path=path):
+                with self.assertRaises(FileSandboxError):
+                    self.service.stat(path)
+
+    def test_refuses_copy_into_itself_and_root_deletion(self):
+        self.service.mkdir("parent", parents=True)
+        self.service.mkdir("parent/child")
+        with self.assertRaises(FileSandboxError):
+            self.service.copy("parent", "parent/child/copy")
+        with self.assertRaises(FileSandboxError):
+            self.service.delete("")
+
+    def test_rejects_symlink_escape_when_supported(self):
+        outside = Path(self.temp.name) / "outside.bin"
+        outside.write_bytes(b"secret")
+        link = self.root / "escape.bin"
+        try:
+            link.symlink_to(outside)
+        except (OSError, NotImplementedError):
+            self.skipTest("Symbolic links are unavailable in this environment")
+        with self.assertRaises(FileSandboxError):
+            self.service.read("escape.bin")
+
+    def test_audit_contains_success_and_failure_records(self):
+        self.service.mkdir("docs")
+        with self.assertRaises(FileSandboxError):
+            self.service.stat("../outside")
+        records = [line for line in self.audit.read_text(encoding="utf-8").splitlines() if line]
+        self.assertEqual(len(records), 2)
+        self.assertIn('"status": "success"', records[0])
+        self.assertIn('"status": "failed"', records[1])
+
+    def test_stop_blocks_operations_until_explicit_reset(self):
+        self.service.request_stop()
+        with self.assertRaises(FileSandboxError):
+            self.service.list_entries()
+        self.service.reset_stop()
+        self.assertEqual(self.service.list_entries(), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
