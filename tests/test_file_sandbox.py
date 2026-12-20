@@ -65,6 +65,17 @@ class FileSandboxServiceTests(unittest.TestCase):
         self.assertEqual(third["content_text"], content[12000:])
         self.assertTrue(third["eof"])
 
+    def test_chunked_utf8_read_rewinds_incomplete_codepoint(self):
+        content = "A" * 5999 + "я" + "tail"
+        self.service.write_text("utf8-boundary.txt", content)
+        first = self.service.read("utf8-boundary.txt", length_bytes=6000)
+        self.assertEqual(first["content_text"], "A" * 5999)
+        self.assertEqual(first["next_offset_bytes"], 5999)
+        second = self.service.read(
+            "utf8-boundary.txt", offset_bytes=first["next_offset_bytes"],
+        )
+        self.assertTrue(second["content_text"].startswith("я"))
+
     def test_existing_file_requires_explicit_overwrite(self):
         encoded = base64.b64encode(b"first").decode("ascii")
         self.service.write("note.txt", encoded)
