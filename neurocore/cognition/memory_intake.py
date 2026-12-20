@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 
 from neurocore.cognition.understanding import ExtractedClaim, MessageUnderstanding, InputUnderstandingService
 from neurocore.memory.service import MemoryService
+from neurocore.core.tracing import component_call
 
 
 class MemoryCandidateQueryService:
@@ -190,9 +191,10 @@ class MemoryIntakeService:
             if not self.runtime.model_request_lock.acquire(blocking=False):
                 raise RuntimeError("Another Chronicle model request is already active")
             try:
-                response = self.runtime.agent_llm.generate(
-                    prompt, request_id=request_id, cancel_event=cancel_event,
-                )
+                with component_call(self.runtime, self.COMPONENT_ID, "llm.agent_proposal_service", "extract_memory_claims"):
+                    response = self.runtime.agent_llm.generate(
+                        prompt, request_id=request_id, cancel_event=cancel_event,
+                    )
             finally:
                 self.runtime.model_request_lock.release()
             if not isinstance(response.text, str) or len(response.text) > 30000:

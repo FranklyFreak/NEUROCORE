@@ -267,7 +267,8 @@ class AgentController:
         if not self.runtime.model_request_lock.acquire(blocking=False):
             raise AgentPolicyError("Another Chronicle model request is already active")
         try:
-            response = self.llm.generate(prompt, request_id=request_id, cancel_event=cancel_event)
+            with component_call(self.runtime, self.COMPONENT_ID, "llm.agent_proposal_service", "propose_action"):
+                response = self.llm.generate(prompt, request_id=request_id, cancel_event=cancel_event)
         finally:
             self.runtime.model_request_lock.release()
         if len(response.text) > self.max_proposal_chars:

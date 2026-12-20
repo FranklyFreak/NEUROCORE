@@ -289,9 +289,10 @@ class ExecutionPlanService:
             if not self.runtime.model_request_lock.acquire(blocking=False):
                 raise PlanPolicyError("Another Chronicle model request is already active")
             try:
-                response = self.runtime.agent_llm.generate(
-                    prompt, request_id=request_id, cancel_event=cancel_event,
-                )
+                with component_call(self.runtime, self.COMPONENT_ID, "llm.agent_proposal_service", "propose_execution_plan"):
+                    response = self.runtime.agent_llm.generate(
+                        prompt, request_id=request_id, cancel_event=cancel_event,
+                    )
             finally:
                 self.runtime.model_request_lock.release()
             if len(response.text) > 100000:

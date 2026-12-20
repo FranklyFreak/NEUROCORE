@@ -10,6 +10,7 @@ from uuid import uuid4
 from neurocore.core.events import EventBus, SystemEvent
 from neurocore.llm.ollama import LLMRequestCancelled
 from neurocore.llm.service import LLMServiceCancelled
+from neurocore.core.tracing import component_call
 
 
 @dataclass(frozen=True)
@@ -252,10 +253,11 @@ class CognitiveCycleService:
             if not self.runtime.model_request_lock.acquire(blocking=False):
                 raise CycleBusyError("Another Chronicle model request is already active")
             try:
-                response = self.llm_service.generate(
-                    self.DEFAULT_PROMPT, request_id=request_id, cancel_event=cancel_event,
-                    on_delta=on_delta,
-                )
+                with component_call(self.runtime, self.COMPONENT_ID, "llm.llm_service", "run_reflection"):
+                    response = self.llm_service.generate(
+                        self.DEFAULT_PROMPT, request_id=request_id, cancel_event=cancel_event,
+                        on_delta=on_delta,
+                    )
             finally:
                 self.runtime.model_request_lock.release()
             with self._condition:
