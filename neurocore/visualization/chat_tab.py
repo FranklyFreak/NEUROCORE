@@ -202,6 +202,11 @@ class ChronicleChatTab(QWidget):
                 checkbox.setChecked(False)
                 checkbox.setEnabled(False)
                 checkbox.setToolTip(str(policy["reason"]))
+            elif policy["mode"] == "read_only":
+                checkbox = QCheckBox(f"Только чтение · автоматически: {label.lower()}")
+                checkbox.setChecked(True)
+                checkbox.setEnabled(False)
+                checkbox.setToolTip(str(policy["reason"]))
             else:
                 checkbox = QCheckBox(f"Автоматически: {label.lower()}")
                 checkbox.setChecked(bool(policy["enabled"]))
