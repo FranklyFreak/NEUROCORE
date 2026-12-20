@@ -228,38 +228,78 @@ class CognitiveContextBuilder:
                     f"unavailable: {type(exc).__name__}: {str(exc)[:240]}"
                 )
 
-        memories = [entry["memory"] for entry in ranked.values()]
+        # Expand exactly one graph hop from direct lexical/semantic matches.
+        base_ids = tuple(ranked.keys())[: self.memory_limit * 2]
         retrieved: list[dict[str, Any]] = []
         associations: list[dict[str, Any]] = []
+        concept_evidence: list[dict[str, Any]] = []
         seen_links: set[str] = set()
-        for memory in memories[: self.memory_limit * 2]:
-            entry = ranked[memory.memory_id]
-            retrieved.append({
-                "memory_id": memory.memory_id,
-                "memory_type": memory.memory_type,
-                "content": self._clip(memory.content),
-                "source": memory.source,
-                "created_at": memory.created_at,
-                "tags": list(memory.tags),
-                "retrieval_methods": entry["methods"],
-                "semantic_score": entry["semantic_score"],
-            })
-            for link in self.runtime.memory.links(memory.memory_id):
+        for memory_id in base_ids:
+            try:
+                links = self.runtime.memory.links(memory_id)
+            except Exception as exc:
+                retrieval_diagnostics["graph"] = f"unavailable: {type(exc).__name__}: {str(exc)[:200]}"
+                links = []
+            for link in links:
                 if link.link_id in seen_links or len(associations) >= self.association_limit:
                     continue
                 seen_links.add(link.link_id)
                 associations.append({
-                    "link_id": link.link_id,
-                    "source_id": link.source_id,
-                    "target_id": link.target_id,
-                    "relation_kind": link.relation_kind,
+                    "link_id": link.link_id, "source_id": link.source_id,
+                    "target_id": link.target_id, "relation_kind": link.relation_kind,
                     "rationale": self._clip(link.rationale),
                     "confirmed_use_count": link.confirmed_use_count,
                     "last_confirmed_use_at": link.last_confirmed_use_at,
                 })
+                neighbour_id = link.target_id if link.source_id == memory_id else link.source_id
+                if neighbour_id not in ranked and len(ranked) < self.memory_limit * 3:
+                    try:
+                        neighbour = self.runtime.memory.get(neighbour_id)
+                    except Exception:
+                        neighbour = None
+                    if neighbour is not None:
+                        ranked[neighbour_id] = {
+                            "memory": neighbour, "methods": ["graph"],
+                            "semantic_score": None, "graph_distance": 1,
+                            "via_link_id": link.link_id,
+                        }
+        try:
+            retrieved_ids = set(ranked)
+            for item in self.runtime.knowledge.memory_links():
+                if item.memory_id not in retrieved_ids or len(concept_evidence) >= self.association_limit:
+                    continue
+                concept = self.runtime.knowledge.get_concept(item.concept_id)
+                relations = self.runtime.knowledge.relations(item.concept_id)
+                concept_evidence.append({
+                    "concept_id": concept.concept_id,
+                    "canonical_name": self._clip(concept.canonical_name),
+                    "memory_id": item.memory_id, "relation_type": item.relation_type,
+                    "rationale": self._clip(item.rationale), "source": item.source,
+                    "created_at": item.created_at,
+                    "concept_relations": [
+                        {"relation_id": rel.relation_id, "source_concept_id": rel.source_concept_id,
+                         "target_concept_id": rel.target_concept_id, "relation_type": rel.relation_type,
+                         "rationale": self._clip(rel.rationale)}
+                        for rel in relations[: self.association_limit]
+                    ],
+                })
+            retrieval_diagnostics["graph"] = "completed"
+        except Exception as exc:
+            retrieval_diagnostics["graph"] = f"unavailable: {type(exc).__name__}: {str(exc)[:200]}"
+        memories = [entry["memory"] for entry in ranked.values()]
+        for memory in memories[: self.memory_limit * 3]:
+            entry = ranked[memory.memory_id]
+            retrieved.append({
+                "memory_id": memory.memory_id, "memory_type": memory.memory_type,
+                "content": self._clip(memory.content), "source": memory.source,
+                "created_at": memory.created_at, "tags": list(memory.tags),
+                "retrieval_methods": entry["methods"],
+                "semantic_score": entry["semantic_score"],
+                "graph_distance": entry.get("graph_distance", 0),
+                "via_link_id": entry.get("via_link_id"),
+            })
 
-        return ContextSnapshot(
-            system_identity=system_identity,
+        return ContextSnapshot(            system_identity=system_identity,
             system_state=system_state,
             current_context=context_data,
             working_items=tuple(working_items),
