@@ -36,6 +36,8 @@ class AutonomyScheduler:
         "json.parse",
         "workspace.list",
         "workspace.read",
+        "backup.list",
+        "backup.verify",
     })
 
     def __init__(
