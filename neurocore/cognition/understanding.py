@@ -70,6 +70,7 @@ class InputUnderstandingService:
     _CLAIM_PATTERNS = (
         (re.compile(r"^(?:теперь\s+)?меня зовут\s+(.+?)\s*[.!]*$", re.I), "user", "name", "semantic"),
         (re.compile(r"^(?:теперь\s+)?я живу в\s+(.+?)\s*[.!]*$", re.I), "user", "lives_in", "semantic"),
+        (re.compile(r"^раньше я жил в\s+(.+?)\s*[.!]*$", re.I), "user", "lives_in", "semantic"),
         (re.compile(r"^(?:теперь\s+)?я работаю в\s+(.+?)\s*[.!]*$", re.I), "user", "works_at", "semantic"),
         (re.compile(r"^(?:теперь\s+)?я работаю\s+(.+?)\s*[.!]*$", re.I), "user", "works_as", "semantic"),
         (re.compile(r"^у меня есть\s+(.+?)\s*[.!]*$", re.I), "user", "has", "semantic"),
