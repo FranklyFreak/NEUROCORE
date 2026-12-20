@@ -24,16 +24,23 @@ class MemoryCandidateQueryService:
 
     def __init__(self, store) -> None:
         self.store = store
+        self.available = store.has_table("dialogue_memory_candidates")
 
     def get(self, candidate_id: str) -> dict[str, Any]:
+        if not self.available:
+            raise RuntimeError("Dialogue memory candidate schema is unavailable")
         return self.store.get_dialogue_memory_candidate(candidate_id)
 
     def list_pending_records(self, limit: int = 100) -> list[dict[str, Any]]:
+        if not self.available:
+            return []
         return self.store.list_dialogue_memory_candidates(limit=limit)
 
     def list_records(
         self, statuses: tuple[str, ...], limit: int = 1000,
     ) -> list[dict[str, Any]]:
+        if not self.available:
+            return []
         return self.store.list_dialogue_memory_candidates(statuses=statuses, limit=limit)
 
 
