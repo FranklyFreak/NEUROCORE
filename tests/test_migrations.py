@@ -275,16 +275,16 @@ class MigrationTests(unittest.TestCase):
                     store._connection.execute(
                         "SELECT value FROM metadata WHERE key='schema_version'"
                     ).fetchone()[0],
-                    "18",
+                    "19",
                 )
                 self.assertEqual(store.get_memory(memory_id).content, "Сохраняемая запись")
                 self.assertEqual(store.get_working_context(context_id)["name"], "Старый контекст")
                 self.assertEqual(store.get_working_item(item_id)["content"], "Старый рабочий элемент")
                 self.assertEqual(
                     store._connection.execute(
-                        "SELECT COUNT(*) FROM schema_migrations WHERE version IN (8,9,10,11,12,13,14,15,16,17,18)"
+                        "SELECT COUNT(*) FROM schema_migrations WHERE version IN (8,9,10,11,12,13,14,15,16,17,18,19)"
                     ).fetchone()[0],
-                    11,
+                    12,
                 )
                 self.assertIn("task_id", {
                     row[1] for row in store._connection.execute("PRAGMA table_info(working_contexts)")
@@ -1198,7 +1198,8 @@ class MigrationTests(unittest.TestCase):
         with TemporaryDirectory() as temp:
             data_dir = Path(temp)
             path, memory_id = self._create_schema17_database(data_dir)
-            store = SQLiteStore(path)
+            with patch.object(SQLiteStore, "SCHEMA_VERSION", 18):
+                store = SQLiteStore(path)
             try:
                 self.assertEqual(store._connection.execute(
                     "SELECT value FROM metadata WHERE key='schema_version'"
@@ -1243,6 +1244,73 @@ class MigrationTests(unittest.TestCase):
                 self.assertEqual(check.execute("PRAGMA integrity_check").fetchone()[0], "ok")
             finally:
                 check.close()
+
+    def _create_schema18_database(self, data_dir):
+        with patch.object(SQLiteStore, "SCHEMA_VERSION", 18):
+            runtime = NeuroCore(data_dir)
+            runtime.close()
+        return data_dir / "neurocore.sqlite3"
+
+    def test_schema18_to19_adds_persistent_agent_permissions_and_verified_backup(self):
+        with TemporaryDirectory() as temp:
+            data_dir = Path(temp)
+            path = self._create_schema18_database(data_dir)
+            store = SQLiteStore(path)
+            try:
+                self.assertEqual(
+                    store._connection.execute(
+                        "SELECT value FROM metadata WHERE key='schema_version'"
+                    ).fetchone()[0],
+                    "19",
+                )
+                self.assertEqual(
+                    store._connection.execute("SELECT COUNT(*) FROM agent_action_permissions").fetchone()[0],
+                    0,
+                )
+                self.assertEqual(store._connection.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+                self.assertEqual(store._connection.execute("PRAGMA foreign_key_check").fetchall(), [])
+            finally:
+                store.close()
+            backups = list(data_dir.glob("neurocore.sqlite3.pre-migration-v18-*.bak"))
+            self.assertEqual(len(backups), 1)
+            backup = sqlite3.connect(backups[0])
+            try:
+                self.assertEqual(
+                    backup.execute("SELECT value FROM metadata WHERE key='schema_version'").fetchone()[0],
+                    "18",
+                )
+                self.assertIsNone(backup.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_action_permissions'"
+                ).fetchone())
+            finally:
+                backup.close()
+
+    def test_schema18_to19_failure_rolls_back_agent_permissions_table_and_version(self):
+        with TemporaryDirectory() as temp:
+            data_dir = Path(temp)
+            path = self._create_schema18_database(data_dir)
+            original = SQLiteStore._migrate_18_to_19
+
+            def fail_after_schema_change(store):
+                original(store)
+                raise RuntimeError("injected agent permissions migration failure")
+
+            with patch.object(SQLiteStore, "_migrate_18_to_19", fail_after_schema_change):
+                with self.assertRaisesRegex(RuntimeError, "injected agent permissions migration failure"):
+                    SQLiteStore(path)
+            check = sqlite3.connect(path)
+            try:
+                self.assertEqual(
+                    check.execute("SELECT value FROM metadata WHERE key='schema_version'").fetchone()[0],
+                    "18",
+                )
+                self.assertIsNone(check.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_action_permissions'"
+                ).fetchone())
+                self.assertEqual(check.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+            finally:
+                check.close()
+
 
 if __name__ == "__main__":
     unittest.main()
