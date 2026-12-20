@@ -296,6 +296,7 @@ class AgentControllerTests(unittest.TestCase):
         self.assertNotIn("workspace.list", actions)
         self.assertNotIn("workspace.read", actions)
         self.assertNotIn("workspace.write", actions)
+        self.assertEqual(self.runtime.agent.permission_policy("workspace.read")["mode"], "forbidden")
         self.assertTrue(any(item["component_id"] == "tools.file_sandbox" for item in catalog))
         self.assertEqual(self.runtime.file_sandbox.root.name, "sandbox")
         self.assertTrue(self.runtime.file_sandbox.root.is_dir())
