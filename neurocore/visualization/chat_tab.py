@@ -157,6 +157,7 @@ class ChronicleChatTab(QWidget):
         self.send_button = QPushButton("Отправить")
         self.propose_button = QPushButton("Предложить действие")
         self.autonomous_button = QPushButton("Самостоятельный ход")
+        self.candidates_button = QPushButton("Кандидаты памяти")
         self.plan_button = QPushButton("Предложить план")
         self.continue_plan_button = QPushButton("Продолжить план")
         self.cancel_plan_button = QPushButton("Отменить план")
@@ -166,6 +167,7 @@ class ChronicleChatTab(QWidget):
         controls.addWidget(self.send_button)
         controls.addWidget(self.propose_button)
         controls.addWidget(self.autonomous_button)
+        controls.addWidget(self.candidates_button)
         controls.addWidget(self.plan_button)
         controls.addWidget(self.continue_plan_button)
         controls.addWidget(self.cancel_plan_button)
@@ -177,6 +179,7 @@ class ChronicleChatTab(QWidget):
         self.send_button.clicked.connect(self.send_message)
         self.propose_button.clicked.connect(self.propose_action)
         self.autonomous_button.clicked.connect(self.autonomous_step)
+        self.candidates_button.clicked.connect(self.review_memory_candidates)
         self.plan_button.clicked.connect(self.propose_plan)
         self.continue_plan_button.clicked.connect(self.continue_plan)
         self.cancel_plan_button.clicked.connect(self.cancel_plan)
@@ -322,6 +325,57 @@ class ChronicleChatTab(QWidget):
         except Exception as exc:
             self.status.setText(f"Действие не выполнено: {type(exc).__name__}: {exc}")
         self._update_controls()
+
+    def review_memory_candidates(self) -> None:
+        if self._busy:
+            return
+        try:
+            candidates = self.runtime.memory_intake.list_pending(limit=100)
+            if not candidates:
+                QMessageBox.information(self, "Кандидаты памяти", "Нет ожидающих рассмотрения кандидатов.")
+                return
+            reviewed = 0
+            for candidate in candidates:
+                claim = candidate.structured_claim
+                details = (
+                    f"ID: {candidate.candidate_id}\n"
+                    f"Тип: {candidate.memory_type}\n"
+                    f"Содержание: {candidate.content}\n"
+                    f"Утверждение: {claim.get('subject')} · {claim.get('predicate')} · {claim.get('object')}\n"
+                    f"Время: {claim.get('temporal_relation')} / {claim.get('temporal_marker')}\n"
+                    f"Источник: {candidate.source}\n"
+                    f"Дубликаты: {', '.join(candidate.duplicate_memory_ids) or 'нет'}\n"
+                    f"Возможные противоречия: {', '.join(candidate.possible_conflict_memory_ids) or 'нет'}\n"
+                    f"Заменяет записи: {', '.join(candidate.supersedes_memory_ids) or 'нет'}\n\n"
+                    "Принятие создаст долговременное воспоминание. Старые записи не удаляются."
+                )
+                dialog = QMessageBox(self)
+                dialog.setWindowTitle("Рассмотрение кандидата памяти")
+                dialog.setText(details)
+                accept_button = dialog.addButton("Принять", QMessageBox.ButtonRole.AcceptRole)
+                reject_button = dialog.addButton("Отклонить", QMessageBox.ButtonRole.DestructiveRole)
+                defer_button = dialog.addButton("Отложить", QMessageBox.ButtonRole.ActionRole)
+                cancel_button = dialog.addButton("Закрыть", QMessageBox.ButtonRole.RejectRole)
+                dialog.setDefaultButton(defer_button)
+                dialog.exec()
+                selected = dialog.clickedButton()
+                if selected is cancel_button:
+                    break
+                if selected is accept_button:
+                    decision = "accepted"
+                elif selected is reject_button:
+                    decision = "rejected"
+                elif selected is defer_button:
+                    decision = "deferred"
+                else:
+                    break
+                self.runtime.memory_intake.review(
+                    candidate.candidate_id, decision, actor="user:desktop_interface",
+                )
+                reviewed += 1
+            self.status.setText(f"Рассмотрено кандидатов: {reviewed}. Решения записаны в аудит.")
+        except Exception as exc:
+            self.status.setText(f"Не удалось рассмотреть кандидаты: {type(exc).__name__}: {exc}")
 
     def propose_plan(self) -> None:
         request = self.input.toPlainText().strip()
