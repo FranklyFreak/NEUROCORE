@@ -99,7 +99,10 @@ class MemoryIntakeService:
                     isinstance(existing_claim, dict)
                     and existing_claim.get("subject") == claim.subject
                     and existing_claim.get("predicate") == claim.predicate
-                    and existing_claim.get("object") != claim.object
+                    and (
+                        existing_claim.get("object") != claim.object
+                        or existing_claim.get("polarity", "positive") != claim.polarity
+                    )
                 )
                 if not same_slot:
                     continue
