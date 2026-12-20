@@ -50,9 +50,10 @@ class AgentController:
         "consolidation.extract_candidates", "consolidation.analyze_candidates",
         "consolidation.review_candidate", "memory_intake.review_candidate",
         "system.info", "json.parse", "workspace.list", "workspace.read", "workspace.write",
+        "backup.list", "backup.verify", "backup.create",
     }
     ALWAYS_CONFIRM_ACTIONS = {
-        "workspace.write",
+        "workspace.write", "backup.create",
         "goal.update", "goal.transition",
         "task.transition", "task.assign_goal", "task.unassign_goal",
         "task.attach_context", "task.detach_context",
@@ -101,6 +102,9 @@ class AgentController:
         "workspace.list": {"path": "relative directory?", "limit": "1..500?"},
         "workspace.read": {"path": "relative workspace text file"},
         "workspace.write": {"path": "relative workspace text file", "content": "UTF-8 text", "overwrite": "boolean?"},
+        "backup.list": {"project": "registered project name?"},
+        "backup.verify": {"backup_name": "backup ZIP file name"},
+        "backup.create": {"project": "registered project name"},
     }
     ACTION_LABELS = {
         "goal.create": "Создавать цели",
@@ -140,6 +144,9 @@ class AgentController:
         "workspace.list": "Просматривать файлы в изолированной рабочей зоне",
         "workspace.read": "Читать текстовые файлы в изолированной рабочей зоне",
         "workspace.write": "Создавать и изменять файлы в изолированной рабочей зоне",
+        "backup.list": "Просматривать резервные копии зарегистрированных проектов",
+        "backup.verify": "Проверять целостность резервной копии",
+        "backup.create": "Создавать резервную копию зарегистрированного проекта",
     }
 
     def __init__(self, runtime, llm_service: LLMService, *, max_proposal_chars: int = 12000):
@@ -408,6 +415,9 @@ class AgentController:
             "workspace.list": ({"path", "limit"}, set()),
             "workspace.read": ({"path"}, {"path"}),
             "workspace.write": ({"path", "content", "overwrite"}, {"path", "content"}),
+            "backup.list": ({"project"}, set()),
+            "backup.verify": ({"backup_name"}, {"backup_name"}),
+            "backup.create": ({"project"}, {"project"}),
         }
         if action_type == "none":
             if args:
@@ -425,7 +435,7 @@ class AgentController:
             "link_id", "concept_id", "alias", "relation_type", "source_concept_id",
             "target_concept_id", "transition", "expected_status", "rationale", "reason",
             "destination_component_id", "status", "event_date", "candidate_id", "decision",
-            "text", "path", "content",
+            "text", "path", "content", "project", "backup_name",
         }
         for key, value in args.items():
             if key in string_fields:
@@ -547,6 +557,7 @@ class AgentController:
                 else "tools.system_info" if action_type == "system.info"
                 else "tools.json_parser" if action_type == "json.parse"
                 else "tools.workspace" if action_type.startswith("workspace.")
+                else "tools.project_backup" if action_type.startswith("backup.")
                 else None
             )
             if target_component_id is None:
@@ -724,6 +735,14 @@ class AgentController:
                     result = self.runtime.workspace.write_text(
                         args["path"], args["content"], overwrite=args.get("overwrite", False),
                     )
+                elif proposal.action_type == "backup.list":
+                    result = self.runtime.project_backups.list_backups(
+                        project=args.get("project"),
+                    )
+                elif proposal.action_type == "backup.verify":
+                    result = self.runtime.project_backups.verify_backup(args["backup_name"])
+                elif proposal.action_type == "backup.create":
+                    result = self.runtime.project_backups.backup_project(args["project"])
                 else:
                     raise AgentPolicyError("Action type is not implemented")
                 result_id = next((
