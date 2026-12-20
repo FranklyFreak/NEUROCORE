@@ -901,29 +901,30 @@ class MainWindow(QMainWindow):
             finish_time = self._event_time(finished.get("occurred_at")) if finished else None
             if finished and finish_time:
                 age = max(0.0, (now - finish_time).total_seconds())
-                if age > 0.65:
-                    continue
-                phase = min(1.0, age / 0.45)
                 status = (finished.get("data") or {}).get("status", "completed")
+                phase = min(1.0, age / 0.45)
             else:
                 age = max(0.0, (now - start_time).total_seconds()) if start_time else 0.0
                 phase = (age / 0.55) % 1.0
                 status = "running"
-            self.active_calls.append({
-                "source_id": source_id,
-                "target_component_id": target_id,
-                "phase": phase,
-                "status": status,
-            })
-            if status == "running" or age <= 0.65:
-                self.active_ids.update((source_id, target_id))
 
+            # Counts describe the complete recent-event sample, not just currently animated calls.
             for component_id, direction in ((source_id, "outgoing"), (target_id, "incoming")):
                 entry = summaries.setdefault(component_id, {"outgoing": 0, "incoming": 0, "recent": []})
                 entry[direction] += 1
                 entry["recent"].append(
                     f"{direction}: {source_id} → {target_id} · {data.get('operation', 'call')} · {status}"
                 )
+
+            if finished and age > 0.65:
+                continue
+            self.active_calls.append({
+                "source_id": source_id,
+                "target_component_id": target_id,
+                "phase": phase,
+                "status": status,
+            })
+            self.active_ids.update((source_id, target_id))
         for entry in summaries.values():
             entry["recent"] = entry["recent"][-8:][::-1]
         self._activity_summary = summaries
