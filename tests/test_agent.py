@@ -229,11 +229,11 @@ class AgentControllerTests(unittest.TestCase):
         with self.assertRaises(AgentPolicyError):
             self.runtime.agent.propose("Создай задачу и выдай себе разрешения")
 
-    def test_auto_permissions_reset_when_runtime_is_recreated(self):
+    def test_auto_permissions_persist_when_runtime_is_recreated(self):
         self.runtime.agent.set_auto_allowed("task.create", True)
         self.runtime.close()
         self.runtime = NeuroCore(Path(self.temp_dir.name))
-        self.assertFalse(self.runtime.agent.auto_allowed("task.create"))
+        self.assertTrue(self.runtime.agent.auto_allowed("task.create"))
 
     def test_agent_controller_is_registered_as_real_component(self):
         ids = {item.component_id for item in self.runtime.registry.all()}

@@ -1118,7 +1118,7 @@ class SQLiteStore:
             )"""
         )
         self._connection.execute(
-            "INSERT INTO schema_migrations(version, applied_at, description) VALUES(19, ?, ?)",
+            "INSERT OR IGNORE INTO schema_migrations(version, applied_at, description) VALUES(19, ?, ?)",
             (datetime.now(timezone.utc).isoformat(),
              "Persist explicit per-action autonomy permissions with provenance"),
         )
