@@ -197,8 +197,8 @@ class ConversationService:
             )
             capability_context = (
                 "Актуальные инструменты из реального ComponentRegistry Runtime "
-                "(когнитивный snapshot может содержать сокращённый registered_components):\\n"
-                + live_catalog + "\\n\\n"
+                "(когнитивный snapshot может содержать сокращённый registered_components):\n"
+                + live_catalog + "\n\n"
             ) if tool_result is None else ""
             tool_context = ""
             if tool_result is not None:
