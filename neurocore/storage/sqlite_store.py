@@ -12,7 +12,7 @@ from neurocore.core.events import SystemEvent
 
 
 class SQLiteStore:
-    SCHEMA_VERSION = 15
+    SCHEMA_VERSION = 16
 
     def __init__(self, database_path: Path) -> None:
         self.database_path = Path(database_path)
@@ -310,6 +310,7 @@ class SQLiteStore:
             13: self._migrate_12_to_13,
             14: self._migrate_13_to_14,
             15: self._migrate_14_to_15,
+            16: self._migrate_15_to_16,
         }
         row = self._connection.execute(
             "SELECT value FROM metadata WHERE key='schema_version'"
@@ -978,6 +979,165 @@ class SQLiteStore:
             (datetime.now(timezone.utc).isoformat(),
              "Add idempotent explicit association-use evidence and summary counters"),
         )
+
+    def _migrate_15_to_16(self) -> None:
+        """Persist dialogue memory candidates and their explicit review lifecycle."""
+        from datetime import datetime, timezone
+
+        self._connection.execute(
+            """CREATE TABLE dialogue_memory_candidates (
+                candidate_id TEXT PRIMARY KEY,
+                message_id TEXT NOT NULL,
+                memory_type TEXT NOT NULL CHECK(memory_type IN ('semantic','episodic')),
+                content TEXT NOT NULL CHECK(length(trim(content)) > 0),
+                source TEXT NOT NULL CHECK(length(trim(source)) > 0),
+                claim_json TEXT NOT NULL,
+                status TEXT NOT NULL CHECK(status IN ('pending_review','deferred','accepted','rejected')),
+                duplicate_ids_json TEXT NOT NULL DEFAULT '[]',
+                conflict_ids_json TEXT NOT NULL DEFAULT '[]',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                decision_actor TEXT,
+                decision TEXT,
+                promoted_memory_id TEXT REFERENCES memories(memory_id) ON DELETE RESTRICT
+            )"""
+        )
+        self._connection.execute(
+            "CREATE INDEX idx_dialogue_memory_candidates_status "
+            "ON dialogue_memory_candidates(status,created_at,candidate_id)"
+        )
+        self._connection.execute(
+            "INSERT INTO schema_migrations(version, applied_at, description) VALUES(16, ?, ?)",
+            (datetime.now(timezone.utc).isoformat(),
+             "Persist provenance-backed dialogue memory candidates and review lifecycle"),
+        )
+
+    def create_dialogue_memory_candidate(
+        self, candidate_id: str, message_id: str, memory_type: str, content: str,
+        source: str, claim: dict[str, Any], duplicate_ids: list[str],
+        conflict_ids: list[str], created_at: str,
+    ) -> dict[str, Any]:
+        with self._lock, self._connection:
+            self._connection.execute(
+                """INSERT INTO dialogue_memory_candidates(
+                    candidate_id,message_id,memory_type,content,source,claim_json,status,
+                    duplicate_ids_json,conflict_ids_json,created_at,updated_at
+                ) VALUES(?,?,?,?,?,?,'pending_review',?,?,?,?)""",
+                (candidate_id, message_id, memory_type, content, source,
+                 json.dumps(claim, ensure_ascii=False, sort_keys=True),
+                 json.dumps(duplicate_ids), json.dumps(conflict_ids), created_at, created_at),
+            )
+            row = self._connection.execute(
+                "SELECT * FROM dialogue_memory_candidates WHERE candidate_id=?",
+                (candidate_id,),
+            ).fetchone()
+        return self._dialogue_candidate_from_row(row)
+
+    @staticmethod
+    def _dialogue_candidate_from_row(row: sqlite3.Row) -> dict[str, Any]:
+        item = dict(row)
+        item["structured_claim"] = json.loads(item.pop("claim_json"))
+        item["duplicate_memory_ids"] = json.loads(item.pop("duplicate_ids_json"))
+        item["possible_conflict_memory_ids"] = json.loads(item.pop("conflict_ids_json"))
+        item["review_required"] = item["status"] in {"pending_review", "deferred"}
+        return item
+
+    def get_dialogue_memory_candidate(self, candidate_id: str) -> dict[str, Any]:
+        with self._lock:
+            row = self._connection.execute(
+                "SELECT * FROM dialogue_memory_candidates WHERE candidate_id=?",
+                (candidate_id,),
+            ).fetchone()
+        if row is None:
+            raise KeyError(candidate_id)
+        return self._dialogue_candidate_from_row(row)
+
+    def list_dialogue_memory_candidates(
+        self, statuses: tuple[str, ...] = ("pending_review", "deferred"), limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        if not 1 <= limit <= 1000:
+            raise ValueError("limit must be between 1 and 1000")
+        if not statuses or any(status not in {
+            "pending_review", "deferred", "accepted", "rejected"
+        } for status in statuses):
+            raise ValueError("Unsupported candidate status filter")
+        placeholders = ",".join("?" for _ in statuses)
+        with self._lock:
+            rows = self._connection.execute(
+                f"SELECT * FROM dialogue_memory_candidates WHERE status IN ({placeholders}) "
+                "ORDER BY created_at,candidate_id LIMIT ?",
+                (*statuses, limit),
+            ).fetchall()
+        return [self._dialogue_candidate_from_row(row) for row in rows]
+
+    def review_dialogue_memory_candidate(
+        self, candidate_id: str, decision: str, actor: str, memory_id: str,
+    ) -> tuple[dict[str, Any], Any | None, bool]:
+        """Atomically record a review decision and, only on acceptance, create memory."""
+        from datetime import datetime, timezone
+
+        if decision not in {"accepted", "rejected", "deferred"}:
+            raise ValueError("Unsupported dialogue memory review decision")
+        actor = actor.strip()
+        if not actor:
+            raise ValueError("Review actor is required")
+        now = datetime.now(timezone.utc).isoformat()
+        with self._lock, self._connection:
+            row = self._connection.execute(
+                "SELECT * FROM dialogue_memory_candidates WHERE candidate_id=?",
+                (candidate_id,),
+            ).fetchone()
+            if row is None:
+                raise KeyError(candidate_id)
+            if row["status"] == "accepted":
+                memory_row = self._connection.execute(
+                    "SELECT * FROM memories WHERE memory_id=?",
+                    (row["promoted_memory_id"],),
+                ).fetchone()
+                if memory_row is None:
+                    raise RuntimeError("Accepted candidate references a missing memory")
+                return self._dialogue_candidate_from_row(row), self._memory_from_row(memory_row), False
+            if row["status"] == "rejected":
+                if decision == "rejected":
+                    return self._dialogue_candidate_from_row(row), None, False
+                raise ValueError("Rejected dialogue memory candidate is terminal")
+            if row["status"] not in {"pending_review", "deferred"}:
+                raise ValueError("Candidate is not reviewable")
+            memory = None
+            promoted_memory_id = None
+            if decision == "accepted":
+                claim = json.loads(row["claim_json"])
+                metadata = {
+                    "dialogue_claim": claim,
+                    "dialogue_candidate_id": candidate_id,
+                    "source_message_id": row["message_id"],
+                    "evidence_quote": row["content"],
+                    "reviewed_by": actor,
+                }
+                tags = ("dialogue_intake", "user_confirmed")
+                self._connection.execute(
+                    """INSERT INTO memories(
+                        memory_id,memory_type,content,source,created_at,tags_json,metadata_json,event_date
+                    ) VALUES(?,?,?,?,?,?,?,NULL)""",
+                    (memory_id, row["memory_type"], row["content"], row["source"], now,
+                     json.dumps(tags), json.dumps(metadata, ensure_ascii=False, sort_keys=True)),
+                )
+                memory_row = self._connection.execute(
+                    "SELECT * FROM memories WHERE memory_id=?", (memory_id,)
+                ).fetchone()
+                memory = self._memory_from_row(memory_row)
+                promoted_memory_id = memory_id
+            self._connection.execute(
+                """UPDATE dialogue_memory_candidates
+                   SET status=?,updated_at=?,decision_actor=?,decision=?,promoted_memory_id=?
+                   WHERE candidate_id=?""",
+                (decision, now, actor, decision, promoted_memory_id, candidate_id),
+            )
+            updated = self._connection.execute(
+                "SELECT * FROM dialogue_memory_candidates WHERE candidate_id=?",
+                (candidate_id,),
+            ).fetchone()
+        return self._dialogue_candidate_from_row(updated), memory, True
 
     def save_component(self, component: ComponentDescriptor) -> None:
         with self._lock, self._connection:
