@@ -47,6 +47,7 @@ class ExecutionPlanTests(unittest.TestCase):
         self.assertEqual(after_first["steps"][0]["status"], "succeeded")
         self.assertEqual(after_first["steps"][1]["status"], "awaiting_approval")
         self.assertIsNotNone(after_first["steps"][0]["result_id"])
+        self.assertEqual(after_first["steps"][0]["result"]["outcome_verification"]["status"], "verified")
 
         self.runtime.execution_plans.approve_step(plan["plan_id"], second["step_id"])
         finished = self.runtime.execution_plans.execute_step(plan["plan_id"], second["step_id"])
@@ -142,6 +143,7 @@ class ExecutionPlanTests(unittest.TestCase):
         ids = {item.component_id for item in self.runtime.registry.all()}
         self.assertIn("cognition.operation_ledger", ids)
         self.assertIn("cognition.execution_planner", ids)
+        self.assertIn("cognition.outcome_evaluator", ids)
         self.runtime.registry.validate_dependencies()
 
 
