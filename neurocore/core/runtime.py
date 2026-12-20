@@ -27,7 +27,7 @@ from neurocore.conversation import ConversationService
 from neurocore.cognition.understanding import InputUnderstandingService
 from neurocore.cognition.memory_intake import MemoryIntakeService
 from neurocore.agent import AgentController
-from neurocore.cognition.executive import OperationLedger, ExecutionPlanService
+from neurocore.cognition.executive import OperationLedger, ExecutionPlanService, OutcomeEvaluator
 
 
 class NeuroCore:
@@ -171,9 +171,15 @@ class NeuroCore:
             dependencies=("storage.sqlite_store", "core.event_bus"),
         ),
         ComponentDescriptor(
+            component_id="cognition.outcome_evaluator", name="Outcome Evaluator", area="Executive Function",
+            component_type="service", description="Verifies supported action postconditions against actual Runtime state without writing data.",
+            dependencies=("tasks.task_service", "goals.goal_service", "working_memory.service",
+                          "memory.memory_service", "knowledge.concept_service", "cognition.memory_intake"),
+        ),
+        ComponentDescriptor(
             component_id="cognition.execution_planner", name="Execution Planner", area="Executive Function",
             component_type="service", description="Validates bounded multi-step plans and executes one separately approved step at a time.",
-            dependencies=("agent.controller", "cognition.operation_ledger", "core.event_bus"),
+            dependencies=("agent.controller", "cognition.operation_ledger", "cognition.outcome_evaluator", "core.event_bus"),
         ),
         ComponentDescriptor(
             component_id="cognition.cycle_service", name="Cognitive Cycle Service", area="Cognition",
@@ -272,6 +278,7 @@ class NeuroCore:
         )
         self.agent = AgentController(self, self.agent_llm)
         self.operation_ledger = OperationLedger(self)
+        self.outcome_evaluator = OutcomeEvaluator(self)
         self.execution_plans = ExecutionPlanService(self, self.operation_ledger)
         self.chronicle_connected = False
         self._closed = False
