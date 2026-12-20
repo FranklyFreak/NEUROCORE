@@ -181,7 +181,7 @@ class ExecutionPlanTests(unittest.TestCase):
                 return None
 
         self.runtime.agent_llm.provider = PlanProvider()
-        plan = self.runtime.agent.propose_plan("Подготовь план создания задачи")
+        plan = self.runtime.execution_plans.propose_with_chronicle("Подготовь план создания задачи")
         self.assertEqual(plan["status"], "draft")
         self.assertEqual(plan["steps"][0]["status"], "awaiting_approval")
         self.assertEqual(self.runtime.tasks.list_tasks(), [])
